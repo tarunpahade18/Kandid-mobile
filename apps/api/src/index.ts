@@ -15,6 +15,7 @@ import cors from "cors";
 import { and, asc, count, desc, eq, gt, inArray, lt, or } from "drizzle-orm";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createAuth } from "./auth";
+import { extractResumeFile, parseResumeWithAi } from "./resume-ai";
 import { composioConfigured, createGmailConnectLink, disconnectGmail, findGmailConnection } from "./composio";
 import { bullmqPosition, deliverManualOtp, enqueueApplication, queueCounts, redisConfigured } from "./queue";
 
@@ -238,6 +239,11 @@ app.get("/profile", requireUser, async (req: AuthedRequest, res) => {
   res.json({ profile: profile ?? null });
 });
 
+app.delete("/profile", requireUser, async (req: AuthedRequest, res) => {
+  await getDb()!.delete(profiles).where(eq(profiles.userId, req.userId!));
+  res.json({ ok: true });
+});
+
 app.put("/profile", requireUser, async (req: AuthedRequest, res) => {
   const parsed = profileBody.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
@@ -251,6 +257,26 @@ app.put("/profile", requireUser, async (req: AuthedRequest, res) => {
     })
     .returning();
   res.json({ profile });
+});
+
+/** Parse a new user's resume with AI and persist the validated JSON as their profile. */
+app.post("/profile/onboard-resume", requireUser, async (req: AuthedRequest, res) => {
+  const uploaded = importResumeFileBody.safeParse(req.body);
+  if (!uploaded.success) return res.status(400).json({ error: uploaded.error.flatten() });
+  if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: "OpenRouter resume parsing is not configured on the API." });
+  try {
+    const text = await extractResumeFile(uploaded.data.fileName, uploaded.data.base64);
+    const parsed = await parseResumeWithAi(text);
+    const db = getDb()!;
+    const [profile] = await db.insert(profiles)
+      .values({ userId: req.userId!, ...parsed, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: profiles.userId, set: { ...parsed, updatedAt: new Date() } })
+      .returning();
+    res.json({ parsed, profile });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Resume import failed.";
+    res.status(message.includes("AI") ? 502 : 422).json({ error: message });
+  }
 });
 
 /**

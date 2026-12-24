@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Animated,
   PanResponder,
   Pressable,
@@ -11,11 +12,16 @@ import {
   Text,
   TextInput,
   View,
+  Platform,
 } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import * as AppleAuthentication from "expo-apple-authentication";
+import * as Crypto from "expo-crypto";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { apiJson, authClient } from "./src/auth-client";
 import { AgentScreen } from "./src/agent-screen";
 import { ProfileScreen } from "./src/profile-screen";
+import { ResumeOnboarding } from "./src/resume-onboarding";
 import { sampleJobs } from "./src/sample-jobs";
 import { c, f, theme } from "./src/theme";
 import { useFonts } from "expo-font";
@@ -26,7 +32,7 @@ import { Geist_400Regular } from "@expo-google-fonts/geist/400Regular";
 import { Geist_500Medium } from "@expo-google-fonts/geist/500Medium";
 import { Geist_600SemiBold } from "@expo-google-fonts/geist/600SemiBold";
 
-type Tab = "discover" | "agent" | "matches" | "profile";
+type Tab = "discover" | "agent" | "resume" | "profile";
 type Direction = "left" | "right" | "super";
 
 export default function App() {
@@ -41,11 +47,23 @@ export default function App() {
   });
   const [tab, setTab] = useState<Tab>("discover");
   const [demoMode, setDemoMode] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState<boolean | null>(null);
 
-  if (isPending || !fontsLoaded) {
+  useEffect(() => {
+    if (!session?.user?.id) { setNeedsOnboarding(null); return; }
+    let cancelled = false;
+    setNeedsOnboarding(null);
+    apiJson<{ profile: { resumeText?: string } | null }>("/profile")
+      .then(({ profile }) => { if (!cancelled) setNeedsOnboarding(!profile?.resumeText?.trim()); })
+      .catch(() => { if (!cancelled) setNeedsOnboarding(false); });
+    return () => { cancelled = true; };
+  }, [session?.user?.id]);
+
+  if (isPending || !fontsLoaded || (session && needsOnboarding === null)) {
     return (
       <SafeAreaProvider>
         <View style={styles.center}>
+          <Image source={require("./assets/icon.png")} style={{ width: 96, height: 96, borderRadius: 24 }} resizeMode="contain" />
           <ActivityIndicator size="large" color={c.accent} />
         </View>
       </SafeAreaProvider>
@@ -55,24 +73,28 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.root}>
-        <StatusBar style="dark" />
-        <View style={styles.header}>
-          <Text style={styles.logo}>Kandid<Text style={{ color: c.accent }}>.</Text></Text>
-          {demoMode && <Text style={styles.demoBadge}>DEMO — add env to go live</Text>}
-        </View>
+        <StatusBar style="light" />
+        <View style={styles.shell}>
+          <View style={styles.header}>
+            <Text style={styles.logo}>Kandid<Text style={{ color: c.accent }}>.</Text></Text>
+            {demoMode && <Text style={styles.demoBadge}>DEMO — add env to go live</Text>}
+          </View>
 
         {!session && !demoMode ? (
           <AuthScreen onDemo={() => setDemoMode(true)} />
+        ) : needsOnboarding && !demoMode ? (
+          <ResumeOnboarding onComplete={() => { setNeedsOnboarding(false); setTab("resume"); }} />
         ) : (
           <>
             <View style={{ flex: 1 }}>
               {tab === "discover" && <Discover demoMode={demoMode} />}
               {tab === "agent" && <AgentScreen demoMode={demoMode} />}
-              {tab === "matches" && <Matches demoMode={demoMode} />}
+              {tab === "resume" && <ProfileScreen demoMode={demoMode} name={session?.user?.name ?? "Demo user"} onSignOut={async () => { setDemoMode(false); await authClient.signOut().catch(() => {}); }} onProfileDeleted={() => setNeedsOnboarding(true)} showAccountActions={false} />}
               {tab === "profile" && (
                 <ProfileScreen
                   demoMode={demoMode}
                   name={session?.user?.name ?? "Demo user"}
+                  onProfileDeleted={() => setNeedsOnboarding(true)}
                   onSignOut={async () => {
                     setDemoMode(false);
                     await authClient.signOut().catch(() => {});
@@ -80,22 +102,31 @@ export default function App() {
                 />
               )}
             </View>
-            <View style={styles.tabBar}>
+            <View style={styles.tabBar} accessibilityRole="tablist">
               {(
                 [
-                  ["discover", "Discover"],
-                  ["agent", "Agent"],
-                  ["matches", "Matches"],
-                  ["profile", "Profile"],
-                ] as [Tab, string][]
-              ).map(([key, label]) => (
-                <Pressable key={key} onPress={() => setTab(key)} style={styles.tabButton}>
+                  ["discover", "Discover", "search-outline", "search"],
+                  ["agent", "Agent", "sparkles-outline", "sparkles"],
+                  ["resume", "Resume", "document-text-outline", "document-text"],
+                  ["profile", "Profile", "person-outline", "person"],
+                ] as [Tab, string, keyof typeof Ionicons.glyphMap, keyof typeof Ionicons.glyphMap][]
+              ).map(([key, label, icon, activeIcon]) => (
+                <Pressable
+                  key={key}
+                  accessibilityRole="tab"
+                  accessibilityLabel={`${label} tab`}
+                  accessibilityState={{ selected: tab === key }}
+                  onPress={() => setTab(key)}
+                  style={styles.tabButton}
+                >
+                  <Ionicons name={tab === key ? activeIcon : icon} size={21} color={tab === key ? c.accent : c.inkMuted} />
                   <Text style={[styles.tabLabel, tab === key && styles.tabLabelActive]}>{label}</Text>
                 </Pressable>
               ))}
             </View>
           </>
         )}
+        </View>
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -110,6 +141,12 @@ function AuthScreen({ onDemo }: { onDemo: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+    void AppleAuthentication.isAvailableAsync().then(setAppleAvailable).catch(() => setAppleAvailable(false));
+  }, []);
 
   async function submit() {
     setBusy(true);
@@ -127,13 +164,56 @@ function AuthScreen({ onDemo }: { onDemo: () => void }) {
     }
   }
 
+  async function signInWithApple() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const nonce = Crypto.randomUUID();
+      const hashedNonce = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, nonce);
+      const credential = await AppleAuthentication.signInAsync({
+        nonce: hashedNonce,
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      if (!credential.identityToken) throw new Error("Apple did not return an identity token. Please try again.");
+      const result = await authClient.signIn.social({
+        provider: "apple",
+        idToken: {
+          token: credential.identityToken,
+          nonce,
+          user: {
+            email: credential.email ?? undefined,
+            name: {
+              firstName: credential.fullName?.givenName ?? undefined,
+              lastName: credential.fullName?.familyName ?? undefined,
+            },
+          },
+        },
+      });
+      if (result.error) setError(result.error.message ?? "Apple sign in failed.");
+    } catch (cause) {
+      const code = (cause as { code?: string })?.code;
+      if (code !== "ERR_REQUEST_CANCELED") {
+        setError(cause instanceof Error ? cause.message : "Apple sign in failed. Please try again.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <ScrollView contentContainerStyle={styles.screen}>
-      <Text style={styles.eyebrow}>Your AI job agent</Text>
-      <Text style={styles.h1}>Swipe right.{`\n`}Our VM applies<Text style={{ color: c.accent }}>.</Text></Text>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.authScreen}>
+      <View style={styles.authIntro}>
+        <Text style={styles.eyebrow}>Your job agent</Text>
+        <Text style={styles.h1}>You swipe.{`\n`}Kandid applies<Text style={{ color: c.accent }}>.</Text></Text>
+      </View>
       <Text style={styles.sub}>
-        Tinder for jobs — every right-swipe joins the shared VM queue, gets tailored to that job, and submitted for you.
+        Review the role. Approve the application. Kandid handles the repetitive work.
       </Text>
+      <Text style={styles.trustLine}>No invented experience  ·  You approve every send</Text>
       {mode === "signUp" && (
         <TextInput style={styles.input} placeholder="Your name" placeholderTextColor={c.mutedForeground} value={name} onChangeText={setName} />
       )}
@@ -143,6 +223,15 @@ function AuthScreen({ onDemo }: { onDemo: () => void }) {
       <Pressable style={styles.primaryButton} onPress={submit} disabled={busy}>
         <Text style={styles.primaryButtonText}>{busy ? "…" : mode === "signUp" ? "Create account" : "Sign in"}</Text>
       </Pressable>
+      {appleAvailable && (
+        <AppleAuthentication.AppleAuthenticationButton
+          buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+          buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+          cornerRadius={theme.radius.pill}
+          style={{ width: "100%", height: 52, opacity: busy ? 0.6 : 1 }}
+          onPress={signInWithApple}
+        />
+      )}
       <Pressable onPress={() => setMode(mode === "signUp" ? "signIn" : "signUp")}>
         <Text style={styles.link}>{mode === "signUp" ? "Already have an account? Sign in" : "New here? Create account"}</Text>
       </Pressable>
@@ -235,11 +324,13 @@ function Discover({ demoMode }: { demoMode: boolean }) {
 
   return (
     <View style={styles.screen}>
+      <Text style={styles.eyebrow}>01 / Discover</Text>
+      <Text style={styles.h2}>Roles worth a look<Text style={{ color: c.accent }}>.</Text></Text>
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
       {!top ? (
         <View style={styles.center}>
           <Text style={styles.h2}>Deck empty<Text style={{ color: c.accent }}>.</Text></Text>
-          <Text style={styles.sub}>You've swiped everything. Your applications are being tailored and submitted for you — watch the Agent tab — matches land in the Matches tab.</Text>
+          <Text style={styles.sub}>No roles left in this deck. Check Agent for queue activity and Resume for your saved details.</Text>
           <Pressable style={styles.primaryButton} onPress={load}>
             <Text style={styles.primaryButtonText}>Reload deck</Text>
           </Pressable>
@@ -248,48 +339,65 @@ function Discover({ demoMode }: { demoMode: boolean }) {
         <>
           <Animated.View
             {...responder.panHandlers}
-            style={[styles.card, { transform: [{ translateX: pan.x }, { translateY: pan.y }, { rotate }] }]}
+            style={[styles.cardFrame, { transform: [{ translateX: pan.x }, { translateY: pan.y }, { rotate }] }]}
           >
-            <View style={styles.cardTop}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{top.company.slice(0, 1)}</Text>
+            <View style={styles.card}>
+              <View style={styles.cardTop}>
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>{top.company.slice(0, 1)}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.company}>{top.company}</Text>
+                  <Text style={styles.role}>{top.role}</Text>
+                </View>
+                <Text style={styles.matchBadge}>{top.matchScore ?? 70}% match</Text>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.company}>{top.company}</Text>
-                <Text style={styles.role}>{top.role}</Text>
+              <Text style={styles.meta}>
+                {top.location} · {top.remote ? "Remote" : "On-site"}
+                {top.salaryMinLpa ? `   INR ${top.salaryMinLpa}–${top.salaryMaxLpa} LPA` : ""}
+              </Text>
+              <Text style={styles.pitch}>{top.pitch}</Text>
+              <View style={styles.chips}>
+                {top.skills.map((s) => (
+                  <Text key={s} style={styles.chip}>{s}</Text>
+                ))}
               </View>
-              <Text style={styles.matchBadge}>{top.matchScore ?? 70}% match</Text>
+              <View style={styles.chips}>
+                {top.perks.map((p) => (
+                  <Text key={p} style={styles.perk}>· {p}</Text>
+                ))}
+              </View>
+              <Text style={styles.source}>Applies via {top.source} (direct career page — no big job boards)</Text>
             </View>
-            <Text style={styles.meta}>
-              📍 {top.location} {top.remote ? "· Remote" : "· On-site"}
-              {top.salaryMinLpa ? `   💰 ₹${top.salaryMinLpa}–${top.salaryMaxLpa} LPA` : ""}
-            </Text>
-            <Text style={styles.pitch}>{top.pitch}</Text>
-            <View style={styles.chips}>
-              {top.skills.map((s) => (
-                <Text key={s} style={styles.chip}>{s}</Text>
-              ))}
-            </View>
-            <View style={styles.chips}>
-              {top.perks.map((p) => (
-                <Text key={p} style={styles.perk}>✦ {p}</Text>
-              ))}
-            </View>
-            <Text style={styles.source}>Applies via {top.source} (direct career page — no big job boards)</Text>
           </Animated.View>
 
           <View style={styles.actions}>
-            <Pressable style={[styles.actionButton, styles.passButton]} onPress={() => swipe("left")}>
-              <Text style={styles.actionText}>✕</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Pass on this role"
+              style={[styles.actionButton, styles.passButton]}
+              onPress={() => swipe("left")}
+            >
+              <Text style={styles.actionText}>Pass</Text>
             </Pressable>
-            <Pressable style={[styles.actionButton, styles.superButton]} onPress={() => swipe("super")}>
-              <Text style={styles.actionText}>★</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add this role to priority queue"
+              style={[styles.actionButton, styles.superButton]}
+              onPress={() => swipe("super")}
+            >
+              <Text style={styles.actionText}>Priority</Text>
             </Pressable>
-            <Pressable style={[styles.actionButton, styles.applyButton]} onPress={() => swipe("right")}>
-              <Text style={[styles.actionText, { color: c.accent }]}>♥</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Like this role and queue an application"
+              style={[styles.actionButton, styles.applyButton]}
+              onPress={() => swipe("right")}
+            >
+              <Text style={[styles.actionText, styles.applyActionText]}>Like</Text>
             </Pressable>
           </View>
-          <Text style={styles.hint}>Swipe / drag the card, or tap. ♥ = VM applies for you · ★ = priority queue</Text>
+          <Text style={styles.hint}>Drag right to like, up for priority, or use the buttons.</Text>
         </>
       )}
     </View>
@@ -306,9 +414,10 @@ function Matches({ demoMode }: { demoMode: boolean }) {
   }, [demoMode]);
 
   return (
-    <ScrollView contentContainerStyle={styles.screen}>
-      <Text style={styles.eyebrow}>Matches</Text>
-      <Text style={styles.sub}>Applications the VM has submitted for you land here. Recruiter replies will too.</Text>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.screen}>
+      <Text style={styles.eyebrow}>03 / Matches</Text>
+      <Text style={styles.h2}>Applications in motion<Text style={{ color: c.accent }}>.</Text></Text>
+      <Text style={styles.sub}>Submitted applications and recruiter replies appear here.</Text>
       {rows.length === 0 && <Text style={styles.sub}>No matches yet — keep swiping.</Text>}
       {rows.map(({ match, job }) => (
         <View key={match.id} style={styles.listCard}>
@@ -323,23 +432,28 @@ function Matches({ demoMode }: { demoMode: boolean }) {
 /* ------------------------------ Styles ------------------------------ */
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: c.background },
+  root: { flex: 1, backgroundColor: c.ink },
+  shell: { flex: 1, margin: 8, overflow: "hidden", borderRadius: 28, borderCurve: "continuous", backgroundColor: c.background },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12, backgroundColor: c.background },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: c.border },
   logo: { fontFamily: f.displaySemiBold, fontSize: 20, letterSpacing: -0.4, color: c.ink },
   demoBadge: { backgroundColor: c.ink, color: c.inkForeground, paddingHorizontal: 10, paddingVertical: 4, borderRadius: theme.radius.pill, fontFamily: f.sansMedium, fontSize: 10, letterSpacing: 1.2, overflow: "hidden" },
-  screen: { padding: 20, gap: 14 },
+  screen: { flex: 1, padding: 20, gap: 14 },
+  authScreen: { flexGrow: 1, padding: 24, paddingTop: 42, gap: 18 },
+  authIntro: { gap: 14, marginBottom: 8 },
+  trustLine: { color: c.mutedForeground, fontFamily: f.sansMedium, fontSize: 12, lineHeight: 18 },
   eyebrow: { fontFamily: f.sansMedium, fontSize: 11, letterSpacing: 1.8, textTransform: "uppercase", color: c.mutedForeground },
-  h1: { fontFamily: f.display, fontSize: 40, letterSpacing: -1.6, color: c.foreground, lineHeight: 42 },
+  h1: { fontFamily: f.displaySemiBold, fontSize: 44, letterSpacing: -2.1, color: c.foreground, lineHeight: 44 },
   h2: { fontFamily: f.displaySemiBold, fontSize: 26, letterSpacing: -0.8, color: c.foreground },
   sub: { fontFamily: f.sans, fontSize: 15, color: c.mutedForeground, lineHeight: 22 },
-  input: { backgroundColor: c.card, borderWidth: 1, borderColor: c.inputBorder, borderRadius: theme.radius.input, paddingHorizontal: 16, paddingVertical: 14, fontFamily: f.sans, fontSize: 15, color: c.foreground },
-  primaryButton: { backgroundColor: c.ink, borderRadius: theme.radius.pill, paddingVertical: 16, alignItems: "center" },
+  input: { minHeight: 52, backgroundColor: c.card, borderWidth: 1, borderColor: c.inputBorder, borderRadius: theme.radius.input, borderCurve: "continuous", paddingHorizontal: 16, paddingVertical: 14, fontFamily: f.sans, fontSize: 15, color: c.foreground },
+  primaryButton: { minHeight: 52, backgroundColor: c.ink, borderRadius: theme.radius.pill, paddingHorizontal: 20, paddingVertical: 15, alignItems: "center", justifyContent: "center" },
   primaryButtonText: { color: c.background, fontFamily: f.sansMedium, fontSize: 14 },
   link: { color: c.ink, fontFamily: f.sansMedium, fontSize: 13, textAlign: "center", paddingVertical: 6, textDecorationLine: "underline", textDecorationColor: c.accent },
   error: { color: c.destructive, fontFamily: f.sans, fontSize: 14 },
   notice: { backgroundColor: c.ink, color: c.inkForeground, padding: 14, borderRadius: theme.radius.input, fontFamily: f.sansMedium, fontSize: 13, overflow: "hidden" },
-  card: { backgroundColor: c.card, borderRadius: theme.radius.panel, padding: 22, gap: 14, borderWidth: 1, borderColor: c.border, ...theme.shadow.card, minHeight: 420 },
+  cardFrame: { flex: 1, backgroundColor: c.ink, borderRadius: 30, borderCurve: "continuous", padding: 8, minHeight: 420 },
+  card: { flex: 1, backgroundColor: c.card, borderRadius: 22, borderCurve: "continuous", padding: 18, gap: 14, borderWidth: 1, borderColor: c.border, minHeight: 404 },
   cardTop: { flexDirection: "row", alignItems: "center", gap: 14 },
   avatar: { width: 52, height: 52, borderRadius: 14, backgroundColor: c.ink, alignItems: "center", justifyContent: "center" },
   avatarText: { color: c.inkForeground, fontFamily: f.displaySemiBold, fontSize: 22 },
@@ -352,16 +466,19 @@ const styles = StyleSheet.create({
   chip: { backgroundColor: c.muted, color: c.foreground, paddingHorizontal: 12, paddingVertical: 6, borderRadius: theme.radius.pill, fontFamily: f.sansMedium, fontSize: 12, overflow: "hidden" },
   perk: { color: c.mutedForeground, fontFamily: f.sansMedium, fontSize: 12 },
   source: { fontFamily: f.sans, fontSize: 12, color: c.mutedForeground, marginTop: "auto" },
-  actions: { flexDirection: "row", justifyContent: "center", gap: 18, marginTop: 8 },
-  actionButton: { width: 64, height: 64, borderRadius: 32, alignItems: "center", justifyContent: "center", backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
+  actions: { flexDirection: "row", gap: 8, marginTop: 8 },
+  actionButton: { flex: 1, minHeight: 48, borderRadius: theme.radius.pill, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
   passButton: {},
-  superButton: { width: 52, height: 52, borderRadius: 26, marginTop: 6 },
+  superButton: { backgroundColor: c.muted, borderColor: c.accent },
   applyButton: { backgroundColor: c.ink, borderColor: c.ink },
-  actionText: { fontSize: 24, fontFamily: f.sansMedium, color: c.ink },
+  actionText: { fontSize: 13, fontFamily: f.sansMedium, color: c.ink },
+  applyActionText: { color: c.inkForeground },
   hint: { textAlign: "center", color: c.mutedForeground, fontFamily: f.sans, fontSize: 12 },
-  tabBar: { flexDirection: "row", borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.background, paddingVertical: 12 },
-  tabButton: { flex: 1, alignItems: "center" },
-  tabLabel: { fontFamily: f.sansMedium, fontSize: 13, color: c.ink75 },
-  tabLabelActive: { color: c.ink, textDecorationLine: "underline", textDecorationColor: c.accent },
-  listCard: { backgroundColor: c.card, borderRadius: theme.radius.card, padding: 16, gap: 6, borderWidth: 1, borderColor: c.border },
+  tabBar: { flexDirection: "row", borderTopWidth: 1, borderTopColor: c.inkLine, backgroundColor: c.ink, paddingHorizontal: 6, paddingTop: 8, paddingBottom: 6, minHeight: 62 },
+  tabButton: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", gap: 3 },
+  tabDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.accent },
+  tabDotHidden: { opacity: 0 },
+  tabLabel: { fontFamily: f.sansMedium, fontSize: 12, color: c.inkMuted },
+  tabLabelActive: { color: c.inkForeground },
+  listCard: { backgroundColor: c.card, borderRadius: theme.radius.card, borderCurve: "continuous", padding: 16, gap: 6, borderWidth: 1, borderColor: c.border },
 });

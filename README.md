@@ -54,6 +54,8 @@ npm run build --workspace=@swipe-jobs/worker  # or run with tsx via npm run star
 
 ## Profile page + resume / LinkedIn import
 
+**New account onboarding:** accounts without saved resume text must upload a PDF, DOCX, or TXT resume (up to 6 MB) before continuing. `POST /profile/onboard-resume` extracts text, sends it to OpenRouter for JSON extraction, validates it with `profileBody`, and saves it to the authenticated profile. Set `OPENROUTER_API_KEY` on the API server; `OPENROUTER_RESUME_MODEL` optionally overrides `openrouter/free`. The Resume tab lets users review and edit the saved fields. The hosted Cloudflare `kandid-api` Worker must implement this route before uploads work with the current mobile API URL.
+
 The Profile tab is a LinkedIn-style page the user owns: headline, summary, location, skills, **Projects, Experience, Education, Certifications** (add / edit / delete each entry in-app), links (GitHub / LinkedIn / portfolio / resume), and job preferences. Sections are JSONB columns on `profiles` (`summary`, `location`, `projects`, `experience`, `education`, `certifications` — added after first release, so re-run `npm run db:push` once after pulling; existing rows default to empty). Saved via `GET/PUT /profile` when signed in; demo mode keeps a sample profile in local state.
 
 **Scan resume** — upload a PDF / DOCX / TXT (≤6 MB, `expo-document-picker`; API extracts text with `pdf-parse` / `mammoth`) or paste resume text. `POST /profile/import-resume` (text) and `POST /profile/import-resume-file` (base64 file) run a heuristic section parser (`packages/shared/src/resume-parser.ts`, no AI key needed, LLM-pluggable later) and return structured sections. Nothing is saved by the scan itself: the app shows a review preview, then **Merge** (dedupe by title/role/school/name) or **Replace sections**, and the user can edit anything the scan got wrong. The same parser runs on-device as the demo/offline fallback. Scanned-image PDFs with no text layer return a clear error asking for pasted text.
@@ -75,11 +77,20 @@ docker compose up --build   # worker simulate mode by default — no keys, submi
 docker compose up --scale worker=3   # more applying workers as users grow
 ```
 
-**Cloudflare Containers vs VM:** `deploy/cloudflare/` hosts the same worker Dockerfile on Cloudflare Containers (standard-1: 4 GiB RAM for Chromium, `sleepAfter=5m`, cron wake every 5 min) — hosting only, our own Chromium inside, not Cloudflare Browser Run. Needs Workers Paid ($5/mo); bursty queue ≈ $5 base + ~$6/mo usage at ~5 awake hrs/day, idle sleeps free. Always-on 24/7 there is $28+/mo, so a flat VM (Contabo/Hetzner ~€5.50/mo, docker compose above) wins once the queue never empties. Start Cloudflare, move to VM when always busy. Deploy: `cd deploy/cloudflare && npm i && npx wrangler secret put DATABASE_URL` (also `REDIS_URL` — use Upstash, `OPENAI_API_KEY`, `COMPOSIO_API_KEY`) `&& npx wrangler deploy`.
+**Cloudflare daily scraper:** `deploy/cloudflare/` runs a scheduled Worker that syncs public Greenhouse and Ashby feeds daily into Neon. Set the `DATABASE_URL` Worker secret to enable writes. The Python worker above remains the application processor for queued applications; Cloudflare's daily Worker handles job ingestion.
 
-## Job ingestion (next step)
+## Daily job ingestion
 
-Seed jobs are placeholders pointing at real ATS/career pages. Real ingestion: poll Greenhouse/Lever/Ashby public job-board APIs for target companies, normalise into `jobs` (source = ats name). Deliberately no LinkedIn/Indeed scraping.
+Both the Python worker and Cloudflare's scheduled Worker sync all published roles from a starter set of product and
+service companies. The Python worker syncs at startup and every 24 hours. The Cloudflare Worker runs daily at 03:17 UTC. The sources use public
+Greenhouse and Ashby feeds; they include engineering and non-engineering roles.
+New postings are upserted into `jobs`, and postings removed from a successfully
+read board are marked inactive. A feed outage leaves that board's previous
+listings intact. Static seed rows are hidden after the first successful live
+feed. Add or remove boards in `apps/worker-py/ingest_jobs.py`, or
+change the interval with `JOB_INGEST_INTERVAL_HOURS` (default 24). Run a
+one-off sync with `python apps/worker-py/ingest_jobs.py` after configuring
+`DATABASE_URL`.
 
 ## Verified / not verified
 
