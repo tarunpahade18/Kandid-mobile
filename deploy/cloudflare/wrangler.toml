@@ -1,29 +1,11 @@
-# Kandid worker on Cloudflare Containers (hosting only — our own Chromium
-# inside, NOT Cloudflare Browser Run). Requires Workers Paid ($5/mo).
-# Deploy: cd deploy/cloudflare && npm i && npx wrangler deploy
-# Secrets: npx wrangler secret put DATABASE_URL / REDIS_URL / OPENAI_API_KEY …
 name = "kandid-worker"
 main = "src/index.ts"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-12-24"
+compatibility_flags = ["nodejs_compat"]
+upload_source_maps = true
 
-[[containers]]
-class_name = "KandidWorker"
-image = "../../apps/worker-py/Dockerfile"
-instance_type = "standard-1" # 1/2 vCPU, 4 GiB RAM, 8 GB disk — Chromium needs the RAM
-max_instances = 5            # scale workers as users grow; queue is shared
+[observability]
+enabled = true
 
-[[durable_objects.bindings]]
-name = "KandidWorker"
-class_name = "KandidWorker"
-
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["KandidWorker"]
-
-# Wake the container every 5 min so queued applications get picked up even
-# after sleep; it sleeps again when idle (billing stops — see README costs).
 [triggers]
-crons = ["*/5 * * * *"]
-
-[vars]
-APPLY_MODE = "simulate"
+crons = ["17 3 * * *"]

@@ -20,7 +20,7 @@ RUN pip install -r requirements.txt \
     && python -m playwright install chromium --with-deps 2>/dev/null \
     || python -m playwright install chromium || true
 
-COPY main.py otp.py ./
+COPY main.py otp.py ingest_jobs.py ./
 RUN useradd -m worker && chown -R worker /app /ms-playwright 2>/dev/null || true
 USER worker
 
