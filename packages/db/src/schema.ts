@@ -63,7 +63,7 @@ export const verification = pgTable("verification", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-/* ---------------- Candid Hire tables ---------------- */
+/* ---------------- Kandid tables ---------------- */
 
 /* Rich profile sections (mirror @swipe-jobs/shared types; kept structural
    here so the db package has no dependency on shared). Stored as JSONB so
@@ -122,6 +122,10 @@ export const profiles = pgTable("profiles", {
   desiredRoles: jsonb("desired_roles").$type<string[]>().default([]).notNull(),
   remoteOnly: boolean("remote_only").default(false).notNull(),
   minSalaryLpa: real("min_salary_lpa").default(0).notNull(),
+  // OPTIONAL Gmail via Composio — only if the user opts in (Profile tab).
+  // App + applying work fully without it; OTPs then fall back to manual entry.
+  composioConnectionId: text("composio_connection_id"),
+  gmailConnectedAt: timestamp("gmail_connected_at"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
@@ -169,6 +173,9 @@ export const applicationStatus = pgEnum("application_status", [
   "queued",
   "tailoring",
   "applying",
+  // Paused mid-apply: site asked for an email OTP and Gmail isn't connected
+  // (or no code found) — user enters it manually in the Agent tab.
+  "awaiting_otp",
   "submitted",
   "failed",
 ]);
@@ -190,6 +197,10 @@ export const applications = pgTable(
     matchScore: integer("match_score").default(0).notNull(),
     logLines: jsonb("log_lines").$type<string[]>().default([]).notNull(),
     workerId: text("worker_id"),
+    // OTP pause state. The code itself is NEVER stored here (or logged):
+    // manual codes transit Redis with a 2-minute TTL and are deleted on read.
+    otpRequestedAt: timestamp("otp_requested_at"),
+    otpChannel: text("otp_channel"), // gmail | manual | null
     error: text("error"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),

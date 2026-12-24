@@ -1,4 +1,4 @@
-# Candid Hire — Tinder for Jobs 🃏💼
+# Kandid — Tinder for Jobs 🃏💼
 
 Swipe right on a job → it joins a **shared VM queue** (not everyone gets a VM; all users share the worker) → the VM **tailors** your application to that job and submits it on the company's own career page / ATS. We skip the big job boards (no LinkedIn/Indeed automation — that gets accounts banned) and apply via Greenhouse / Lever / Ashby / company sites, where applications actually get read.
 
@@ -46,10 +46,10 @@ Swipe right on a job → it joins a **shared VM queue** (not everyone gets a VM;
 
 ```sh
 # On Contabo/Hetzner Ubuntu:
-git clone <your-repo> && cd candid-hire && npm install
+git clone <your-repo> && cd kandid && npm install
 cp apps/worker/.env.example apps/worker/.env   # fill DATABASE_URL
 npm run build --workspace=@swipe-jobs/worker  # or run with tsx via npm run start -w @swipe-jobs/worker
-# keep it alive: pm2 start "npm run start -w @swipe-jobs/worker" --name candid-hire-worker
+# keep it alive: pm2 start "npm run start -w @swipe-jobs/worker" --name kandid-worker
 ```
 
 ## Profile page + resume / LinkedIn import
@@ -60,6 +60,23 @@ The Profile tab is a LinkedIn-style page the user owns: headline, summary, locat
 
 **LinkedIn import — honest limitation:** we do **not** scrape LinkedIn. Their ToS prohibits it, they actively block it, and we never ask for LinkedIn credentials. `POST /profile/import-linkedin` validates + stores the profile URL and returns instructions. The supported import path uses data the user exports themselves: LinkedIn → profile → **More → Save to PDF**, then upload that PDF (or paste its text) into Scan resume — the parser understands LinkedIn's export format (Summary / Experience / Education / Licenses & Certifications / Skills / Projects), so the profile fills in the same way.
 
+
+## Docker + BullMQ + optional Gmail OTP (Composio)
+
+**Architecture:** swipe → API writes the `applications` row (Postgres = source of truth) → enqueues a **BullMQ** job (`REDIS_URL`, local Redis or Upstash `rediss://`) and mirrors it to a Redis sorted set the Python worker pops (BullMQ's own format is Node/Lua-only, so the mirror is the honest cross-language bridge; payload JSON is identical, super-likes jump the queue, `PER_USER_CONCURRENCY=2` caps how many applications one user can have in flight so scaling workers stays fair). No `REDIS_URL` → worker DB-polls, everything still works. Queue position/counts come from BullMQ when available, DB otherwise.
+
+**Gmail OTP is OPTIONAL — opt-in only, never a signup gate.** Profile tab → "Connect Gmail for OTPs" (Composio hosted OAuth, `COMPOSIO_API_KEY` on the server) lets the worker fetch email OTPs itself during applications. Without it, when a site asks for a code the application pauses (`awaiting_otp`), the Agent tab prompts the user to type it, and the worker continues. Codes are never logged or stored in Postgres; manual codes transit Redis with a 2-minute TTL and are deleted on read. Setup: create a Composio project + Gmail auth config at app.composio.dev, put the key in `.env`. (Gmail read is a sensitive Google scope — Composio's managed OAuth covers early stage; own OAuth app + verification before scale.)
+
+**Run it all with Docker** (API + worker + Redis; Neon stays hosted):
+```sh
+cp .env.example .env        # fill DATABASE_URL, BETTER_AUTH_SECRET, …
+npm run db:push             # once, creates/updates tables (new: awaiting_otp, Gmail fields)
+docker compose up --build   # worker simulate mode by default — no keys, submits nothing
+docker compose up --scale worker=3   # more applying workers as users grow
+```
+
+**Cloudflare Containers vs VM:** `deploy/cloudflare/` hosts the same worker Dockerfile on Cloudflare Containers (standard-1: 4 GiB RAM for Chromium, `sleepAfter=5m`, cron wake every 5 min) — hosting only, our own Chromium inside, not Cloudflare Browser Run. Needs Workers Paid ($5/mo); bursty queue ≈ $5 base + ~$6/mo usage at ~5 awake hrs/day, idle sleeps free. Always-on 24/7 there is $28+/mo, so a flat VM (Contabo/Hetzner ~€5.50/mo, docker compose above) wins once the queue never empties. Start Cloudflare, move to VM when always busy. Deploy: `cd deploy/cloudflare && npm i && npx wrangler secret put DATABASE_URL` (also `REDIS_URL` — use Upstash, `OPENAI_API_KEY`, `COMPOSIO_API_KEY`) `&& npx wrangler deploy`.
+
 ## Job ingestion (next step)
 
 Seed jobs are placeholders pointing at real ATS/career pages. Real ingestion: poll Greenhouse/Lever/Ashby public job-board APIs for target companies, normalise into `jobs` (source = ats name). Deliberately no LinkedIn/Indeed scraping.
@@ -68,4 +85,5 @@ Seed jobs are placeholders pointing at real ATS/career pages. Real ingestion: po
 
 - Typechecked: shared, db, api, worker, mobile (`npm run typecheck`). Expo export bundles iOS + Android. Resume parser checked against sample resume + LinkedIn-export text; PDF text extraction checked with a generated resume PDF.
 - API boots without env (health + clear 503s) — add env to go live.
+- Docker/BullMQ/Composio: typecheck + Expo export pass; worker unit tests (`apps/worker-py/test_otp_queue.py`, fakeredis) cover OTP extraction, super-like priority, manual-OTP read-and-delete; API boots without env. No Docker daemon in the build env, so images are statically validated only — first `docker compose up --build` is the real test. Composio calls not yet exercised against a live account (no key in dev); parsing is tolerant of response variants.
 - Not yet run against a real Neon DB or on a device — that's your first run after adding env. Send any red errors back.

@@ -1,0 +1,44 @@
+# Local / single-VM stack: API + applying worker + Redis (BullMQ).
+# Neon stays hosted (DATABASE_URL in .env). Scale workers: --scale worker=3
+# (per-user cap PER_USER_CONCURRENCY keeps one user from hogging them all).
+#
+#   cp .env.example .env   # fill DATABASE_URL etc.
+#   docker compose up --build
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis-data:/data"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    env_file: [.env]
+    environment:
+      REDIS_URL: redis://redis:6379
+      PORT: "4000"
+    ports: ["4000:4000"]
+    depends_on:
+      redis: { condition: service_healthy }
+
+  worker:
+    build: apps/worker-py
+    env_file: [.env]
+    environment:
+      REDIS_URL: redis://redis:6379
+      # simulate (default, no keys, submits nothing) | live-local | live-cloud
+      APPLY_MODE: ${APPLY_MODE:-simulate}
+      WORKER_ID: ${WORKER_ID:-vm-worker-01}
+    depends_on:
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  redis-data:

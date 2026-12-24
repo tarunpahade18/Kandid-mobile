@@ -57,7 +57,7 @@ export default function App() {
       <SafeAreaView style={styles.root}>
         <StatusBar style="dark" />
         <View style={styles.header}>
-          <Text style={styles.logo}>Candid Hire<Text style={{ color: c.accent }}>.</Text></Text>
+          <Text style={styles.logo}>Kandid<Text style={{ color: c.accent }}>.</Text></Text>
           {demoMode && <Text style={styles.demoBadge}>DEMO — add env to go live</Text>}
         </View>
 

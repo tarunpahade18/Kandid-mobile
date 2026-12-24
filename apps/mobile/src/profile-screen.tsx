@@ -113,6 +113,9 @@ export function ProfileScreen({
   const [resumePaste, setResumePaste] = useState("");
   const [pendingImport, setPendingImport] = useState<{ parsed: ParsedProfile; resumeText: string } | null>(null);
   const [linkedinNotice, setLinkedinNotice] = useState("");
+  // OPTIONAL Gmail (Composio) — opt-in only, never a signup gate.
+  const [gmailConnected, setGmailConnected] = useState<boolean | null>(null);
+  const [gmailNotice, setGmailNotice] = useState("");
 
   useEffect(() => {
     if (demoMode) return;
@@ -124,6 +127,37 @@ export function ProfileScreen({
   }, [demoMode]);
 
   const patch = (partial: Partial<RichProfile>) => setProfile((p) => ({ ...p, ...partial }));
+
+  useEffect(() => {
+    if (demoMode) return;
+    apiJson<{ connected: boolean }>("/profile/gmail-status")
+      .then((d) => setGmailConnected(d.connected))
+      .catch(() => setGmailConnected(false));
+  }, [demoMode]);
+
+  async function connectGmail() {
+    if (demoMode) { setGmailNotice("Demo mode — sign in to connect Gmail. It's optional either way."); return; }
+    setBusy(true);
+    try {
+      const { connectUrl } = await apiJson<{ connectUrl: string }>("/profile/connect-gmail", { method: "POST" });
+      await Linking.openURL(connectUrl);
+      setGmailNotice("Finish authorising in the browser, then come back — we'll detect it automatically.");
+      // Poll status until the connection lands (OAuth happens outside the app).
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const d = await apiJson<{ connected: boolean }>("/profile/gmail-status").catch(() => null);
+        if (d?.connected) { setGmailConnected(true); setGmailNotice("Gmail connected ✓ OTPs will be handled automatically."); break; }
+      }
+    } catch (e) {
+      setGmailNotice(e instanceof Error ? e.message : "Couldn't start Gmail connect");
+    } finally { setBusy(false); }
+  }
+
+  async function disconnectGmail() {
+    await apiJson("/profile/connect-gmail", { method: "DELETE" }).catch(() => {});
+    setGmailConnected(false);
+    setGmailNotice("Gmail disconnected. OTPs will ask you in the Agent tab instead.");
+  }
 
   async function save(next: RichProfile = profile) {
     const cleaned: RichProfile = {
@@ -391,6 +425,28 @@ export function ProfileScreen({
           <Text style={styles.secondaryButtonText}>Import from LinkedIn</Text>
         </Pressable>
         {!!linkedinNotice && <Text style={styles.infoBox}>{linkedinNotice}</Text>}
+      </View>
+
+      {/* OPTIONAL Gmail for OTPs — opt-in, app works fully without it */}
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>✉️ Gmail for OTPs (optional)</Text>
+        <Text style={styles.sub}>
+          Only if you want: connect Gmail and the agent fetches email OTPs during applications by itself.
+          Skip it and nothing breaks — when a site asks for a code, the application pauses and you type it in the Agent tab.
+        </Text>
+        {gmailConnected ? (
+          <>
+            <Text style={styles.sub}>✅ Gmail connected — OTPs handled automatically.</Text>
+            <Pressable style={styles.secondaryButton} onPress={disconnectGmail} disabled={busy}>
+              <Text style={styles.secondaryButtonText}>Disconnect Gmail</Text>
+            </Pressable>
+          </>
+        ) : (
+          <Pressable style={styles.secondaryButton} onPress={connectGmail} disabled={busy}>
+            <Text style={styles.secondaryButtonText}>{busy ? "Opening…" : "Connect Gmail for OTPs"}</Text>
+          </Pressable>
+        )}
+        {!!gmailNotice && <Text style={styles.infoBox}>{gmailNotice}</Text>}
       </View>
 
       {/* About + skills */}

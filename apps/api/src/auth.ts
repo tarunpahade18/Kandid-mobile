@@ -16,7 +16,7 @@ export function createAuth() {
     secret: process.env.BETTER_AUTH_SECRET,
     baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:4000",
     emailAndPassword: { enabled: true },
-    trustedOrigins: ["candidhire://", "exp://"],
+    trustedOrigins: ["kandid://", "exp://"],
     plugins: [expo(), bearer()],
   });
 }

@@ -15,6 +15,8 @@ import cors from "cors";
 import { and, asc, count, desc, eq, gt, inArray, lt, or } from "drizzle-orm";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createAuth } from "./auth";
+import { composioConfigured, createGmailConnectLink, disconnectGmail, findGmailConnection } from "./composio";
+import { bullmqPosition, deliverManualOtp, enqueueApplication, queueCounts, redisConfigured } from "./queue";
 
 const app = express();
 const auth = createAuth();
@@ -40,6 +42,8 @@ app.get("/health", (_req, res) => {
     ok: true,
     db: Boolean(getDb()),
     auth: Boolean(auth),
+    redis: redisConfigured(), // BullMQ queue; unset → DB polling fallback
+    composio: composioConfigured(), // optional Gmail OTP; app works without it
     hint: getDb() ? undefined : "DATABASE_URL not set yet — see README.",
   });
 });
@@ -124,12 +128,24 @@ app.post("/swipes", requireUser, async (req: AuthedRequest, res) => {
     .onConflictDoNothing({ target: [applications.userId, applications.jobId] })
     .returning();
 
+  if (application) {
+    // BullMQ + Redis mirror for the Python worker; no-op without REDIS_URL
+    // (worker DB-polls). DB row above is the source of truth either way.
+    await enqueueApplication({
+      applicationId: application.id,
+      userId: req.userId!,
+      priority: application.priority,
+      enqueuedAt: Date.now(),
+    });
+  }
   const position = application ? await queuePosition(application.id) : null;
   res.json({ ok: true, queued: true, applicationId: application?.id ?? null, queuePosition: position });
 });
 
 /** 1-based position among queued applications across ALL users (shared VM). */
 async function queuePosition(applicationId: string): Promise<number | null> {
+  const fromBull = await bullmqPosition(applicationId);
+  if (fromBull) return fromBull;
   const db = getDb()!;
   const [me] = await db.select().from(applications).where(eq(applications.id, applicationId));
   if (!me || me.status !== "queued") return null;
@@ -171,7 +187,7 @@ async function vmStatus() {
   const [{ value: queueLength }] = await db
     .select({ value: count() })
     .from(applications)
-    .where(inArray(applications.status, ["queued", "tailoring", "applying"]));
+    .where(inArray(applications.status, ["queued", "tailoring", "applying", "awaiting_otp"]));
   const [{ value: submittedTotal }] = await db
     .select({ value: count() })
     .from(applications)
@@ -183,6 +199,7 @@ async function vmStatus() {
     queueLength,
     submittedTotal,
     etaMinutesPerApplication: 2,
+    bullmq: await queueCounts(), // null when REDIS_URL unset (DB polling)
   };
 }
 
@@ -313,9 +330,75 @@ app.post("/profile/import-linkedin", requireUser, async (req: AuthedRequest, res
   });
 });
 
+
+/* ---------------- OPTIONAL Gmail (Composio) + manual OTP ----------------
+   Gmail is opt-in only, never a signup gate. Without it, OTPs pause the
+   application (awaiting_otp) and the user enters the code in the Agent tab. */
+
+app.post("/profile/connect-gmail", requireUser, async (req: AuthedRequest, res) => {
+  if (!composioConfigured()) {
+    return res.status(503).json({ error: "Gmail connect isn't configured on the server yet (COMPOSIO_API_KEY). The app works fine without it — OTPs will ask you in the Agent tab." });
+  }
+  try {
+    const connectUrl = await createGmailConnectLink(req.userId!);
+    res.json({ connectUrl });
+  } catch (err) {
+    console.error("connect-gmail failed:", err);
+    res.status(502).json({ error: "Couldn't create the Gmail connect link. Try again in a minute." });
+  }
+});
+
+/** Status + sync: after OAuth, first call stores the connection id on profile. */
+app.get("/profile/gmail-status", requireUser, async (req: AuthedRequest, res) => {
+  const db = getDb()!;
+  const [profile] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!));
+  if (profile?.composioConnectionId) {
+    return res.json({ connected: true, connectedAt: profile.gmailConnectedAt, optional: true });
+  }
+  if (!composioConfigured()) return res.json({ connected: false, configured: false, optional: true });
+  try {
+    const conn = await findGmailConnection(req.userId!);
+    if (!conn) return res.json({ connected: false, configured: true, optional: true });
+    await db
+      .insert(profiles)
+      .values({ userId: req.userId!, composioConnectionId: conn.connectionId, gmailConnectedAt: new Date(), updatedAt: new Date() })
+      .onConflictDoUpdate({ target: profiles.userId, set: { composioConnectionId: conn.connectionId, gmailConnectedAt: new Date(), updatedAt: new Date() } });
+    res.json({ connected: true, connectedAt: new Date(), optional: true });
+  } catch (err) {
+    console.error("gmail-status failed:", err);
+    res.json({ connected: false, configured: true, optional: true });
+  }
+});
+
+app.delete("/profile/connect-gmail", requireUser, async (req: AuthedRequest, res) => {
+  const db = getDb()!;
+  const [profile] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!));
+  if (profile?.composioConnectionId && composioConfigured()) {
+    await disconnectGmail(profile.composioConnectionId).catch(() => {});
+  }
+  await db.update(profiles).set({ composioConnectionId: null, gmailConnectedAt: null, updatedAt: new Date() }).where(eq(profiles.userId, req.userId!));
+  res.json({ connected: false, optional: true });
+});
+
+/**
+ * Manual OTP entry (Agent tab prompt). Code transits Redis (2-min TTL,
+ * deleted on worker read) — never stored in Postgres, never logged.
+ */
+app.post("/applications/:id/otp", requireUser, async (req: AuthedRequest, res) => {
+  const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+  if (!/^\d{4,8}$/.test(code)) return res.status(400).json({ error: "Enter the 4–8 digit code from your email." });
+  const db = getDb()!;
+  const [application] = await db.select().from(applications).where(eq(applications.id, req.params.id));
+  if (!application || application.userId !== req.userId) return res.status(404).json({ error: "Application not found." });
+  if (application.status !== "awaiting_otp") return res.status(409).json({ error: "This application isn't waiting for an OTP right now." });
+  const delivered = await deliverManualOtp(application.id, code);
+  if (!delivered) return res.status(503).json({ error: "Manual OTP needs REDIS_URL configured on the server (see README)." });
+  res.json({ ok: true }); // code deliberately not echoed/logged
+});
+
 const port = Number(process.env.PORT ?? 4000);
 app.listen(port, () => {
-  console.log(`Candid Hire API on http://localhost:${port}`);
+  console.log(`Kandid API on http://localhost:${port}`);
   if (!getDb()) console.warn("⚠️  DATABASE_URL not set — /health works, everything else returns 503 until you add env. See README.");
   if (!process.env.BETTER_AUTH_SECRET) console.warn("⚠️  BETTER_AUTH_SECRET not set — auth disabled until you add env.");
 });

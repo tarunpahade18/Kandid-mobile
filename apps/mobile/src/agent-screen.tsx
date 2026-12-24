@@ -1,6 +1,6 @@
 import type { Job } from "@swipe-jobs/shared";
 import React, { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { apiJson } from "./auth-client";
 import { c, f, theme } from "./theme";
 
@@ -87,6 +87,21 @@ export function AgentScreen({ demoMode }: { demoMode: boolean }) {
   );
   const [activity, setActivity] = useState<ActivityRow[]>(demoMode ? demoActivity : []);
   const [error, setError] = useState("");
+  const [otpCodes, setOtpCodes] = useState<Record<string, string>>({});
+  const [otpNotice, setOtpNotice] = useState("");
+
+  async function submitOtp(applicationId: string) {
+    const code = (otpCodes[applicationId] ?? "").trim();
+    if (!/^\d{4,8}$/.test(code)) { setOtpNotice("Enter the 4–8 digit code from your email."); return; }
+    try {
+      await apiJson(`/applications/${applicationId}/otp`, { method: "POST", body: JSON.stringify({ code }) });
+      setOtpCodes((m) => ({ ...m, [applicationId]: "" }));
+      setOtpNotice("OTP sent to the agent ✓ continuing your application…");
+      load();
+    } catch (e) {
+      setOtpNotice(e instanceof Error ? e.message : "Couldn't send OTP");
+    }
+  }
 
   const load = useCallback(async () => {
     if (demoMode) return;
@@ -152,6 +167,25 @@ export function AgentScreen({ demoMode }: { demoMode: boolean }) {
             <Text style={styles.sub}>Matched: {application.matchedKeywords.join(", ")}</Text>
           )}
           {!!application.tailoredCoverNote && <Text style={styles.coverNote}>“{application.tailoredCoverNote}”</Text>}
+          {application.status === "awaiting_otp" && (
+            <View style={styles.otpBox}>
+              <Text style={styles.otpTitle}>🔐 {job.company} sent an email OTP</Text>
+              <Text style={styles.sub}>Application paused — enter the code and the agent continues. (Connect Gmail in Profile to skip this next time, optional.)</Text>
+              <TextInput
+                style={styles.otpInput}
+                placeholder="123456"
+                placeholderTextColor={c.mutedForeground}
+                keyboardType="number-pad"
+                maxLength={8}
+                value={otpCodes[application.id] ?? ""}
+                onChangeText={(v) => setOtpCodes((m) => ({ ...m, [application.id]: v.replace(/[^0-9]/g, "") }))}
+              />
+              <Pressable style={styles.otpButton} onPress={() => submitOtp(application.id)}>
+                <Text style={styles.otpButtonText}>Send OTP to agent</Text>
+              </Pressable>
+              {!!otpNotice && <Text style={styles.sub}>{otpNotice}</Text>}
+            </View>
+          )}
           {application.logLines.slice(-5).map((line, i) => (
             <Text key={i} style={styles.logLine}>
               {line}
@@ -182,6 +216,8 @@ function statusIcon(status: string): string {
       return "🖥️";
     case "tailoring":
       return "✂️";
+    case "awaiting_otp":
+      return "🔐";
     case "failed":
       return "⚠️";
     default:
@@ -208,5 +244,10 @@ const styles = StyleSheet.create({
   logLine: { fontFamily: "monospace", fontSize: 12, color: c.mutedForeground },
   activityRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: c.card, borderRadius: theme.radius.input, paddingHorizontal: 14, paddingVertical: 11, borderWidth: 1, borderColor: c.border },
   activityText: { fontFamily: f.sans, fontSize: 14, color: c.foreground, flex: 1 },
+  otpBox: { backgroundColor: c.muted, borderRadius: theme.radius.input, padding: 14, gap: 8, borderWidth: 1, borderColor: c.accent },
+  otpTitle: { fontFamily: f.sansSemiBold, fontSize: 15, color: c.foreground },
+  otpInput: { backgroundColor: c.card, borderRadius: theme.radius.input, borderWidth: 1, borderColor: c.border, paddingHorizontal: 14, paddingVertical: 12, fontSize: 20, letterSpacing: 4, color: c.foreground, fontFamily: f.sansSemiBold },
+  otpButton: { backgroundColor: c.ink, borderRadius: theme.radius.pill, paddingVertical: 12, alignItems: "center" },
+  otpButtonText: { fontFamily: f.sansMedium, fontSize: 14, color: c.background },
   activityStatus: { fontFamily: f.sansSemiBold, fontSize: 11, letterSpacing: 1.2, color: c.accent, textTransform: "uppercase" },
 });
