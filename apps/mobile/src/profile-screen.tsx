@@ -333,15 +333,16 @@ export function ProfileScreen({
 
   /* ------------------------------ render ------------------------------ */
 
-  const initials = name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "👤";
+  const initials = name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "K";
 
   return (
-    <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
+    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
       {/* Header card */}
       <View style={styles.headerCard}>
         <View style={styles.avatar}>
           <Text style={styles.avatarText}>{initials}</Text>
         </View>
+        <Text style={styles.profileEyebrow}>04 / Profile</Text>
         <Text style={styles.name}>{name}</Text>
         <TextInput
           style={styles.headlineInput}
@@ -362,13 +363,13 @@ export function ProfileScreen({
 
       {/* Import card */}
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>📄 Scan your resume</Text>
+        <Text style={styles.sectionTitle}>Resume</Text>
         <Text style={styles.sub}>
           Upload a PDF/DOCX/TXT or paste the text — we pull out projects, experience, education, certifications and
           skills for you to review before anything is saved.
         </Text>
         <Pressable style={styles.secondaryButton} onPress={pickResumeFile} disabled={busy}>
-          <Text style={styles.secondaryButtonText}>{busy ? "Scanning…" : "📎 Scan resume file (PDF / DOCX / TXT)"}</Text>
+          <Text style={styles.secondaryButtonText}>{busy ? "Scanning..." : "Choose resume file (PDF, DOCX, TXT)"}</Text>
         </Pressable>
         <TextInput
           style={[styles.input, styles.multiline]}
@@ -391,10 +392,10 @@ export function ProfileScreen({
               {pendingImport.parsed.headline ? `\nHeadline: ${pendingImport.parsed.headline}` : ""}
             </Text>
             {pendingImport.parsed.projects.slice(0, 4).map((p) => (
-              <Text key={p.id} style={styles.previewLine}>🚀 {p.title}</Text>
+              <Text key={p.id} style={styles.previewLine}>- {p.title}</Text>
             ))}
             {pendingImport.parsed.experience.slice(0, 4).map((e) => (
-              <Text key={e.id} style={styles.previewLine}>💼 {e.role}{e.company ? ` · ${e.company}` : ""}</Text>
+              <Text key={e.id} style={styles.previewLine}>- {e.role}{e.company ? ` · ${e.company}` : ""}</Text>
             ))}
             <View style={styles.row}>
               <Pressable style={[styles.primaryButton, styles.flex]} onPress={() => applyImport("merge")}>
@@ -413,7 +414,7 @@ export function ProfileScreen({
 
       {/* LinkedIn card */}
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>🔗 LinkedIn</Text>
+        <Text style={styles.sectionTitle}>LinkedIn</Text>
         <TextInput
           style={styles.input}
           placeholder="linkedin.com/in/your-name" placeholderTextColor={c.mutedForeground}
@@ -429,14 +430,14 @@ export function ProfileScreen({
 
       {/* OPTIONAL Gmail for OTPs — opt-in, app works fully without it */}
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>✉️ Gmail for OTPs (optional)</Text>
+        <Text style={styles.sectionTitle}>Email codes</Text>
         <Text style={styles.sub}>
           Only if you want: connect Gmail and the agent fetches email OTPs during applications by itself.
           Skip it and nothing breaks — when a site asks for a code, the application pauses and you type it in the Agent tab.
         </Text>
         {gmailConnected ? (
           <>
-            <Text style={styles.sub}>✅ Gmail connected — OTPs handled automatically.</Text>
+            <Text style={styles.sub}> Gmail connected — OTPs handled automatically.</Text>
             <Pressable style={styles.secondaryButton} onPress={disconnectGmail} disabled={busy}>
               <Text style={styles.secondaryButtonText}>Disconnect Gmail</Text>
             </Pressable>
@@ -476,7 +477,7 @@ export function ProfileScreen({
 
       {/* Projects */}
       <Section
-        title="🚀 Projects"
+        title="Projects"
         emptyText="No projects yet — add your best work, the VM cites it in cover notes."
         onAdd={() => {
           const item: ProfileProject = { id: uid("proj"), title: "", description: "", tech: [], link: "", date: "" };
@@ -510,7 +511,7 @@ export function ProfileScreen({
 
       {/* Experience */}
       <Section
-        title="💼 Experience"
+        title="Experience"
         emptyText="No experience yet."
         onAdd={() => {
           const item: ProfileExperience = { id: uid("exp"), role: "", company: "", location: "", startDate: "", endDate: "", bullets: [] };
@@ -547,7 +548,7 @@ export function ProfileScreen({
 
       {/* Education */}
       <Section
-        title="🎓 Education"
+        title="Education"
         emptyText="No education yet."
         onAdd={() => {
           const item: ProfileEducation = { id: uid("edu"), school: "", degree: "", field: "", startDate: "", endDate: "", description: "" };
@@ -579,7 +580,7 @@ export function ProfileScreen({
 
       {/* Certifications */}
       <Section
-        title="🏅 Certifications"
+        title="Certifications"
         emptyText="No certifications yet."
         onAdd={() => {
           const item: ProfileCertification = { id: uid("cert"), name: "", issuer: "", date: "", link: "" };
@@ -624,7 +625,7 @@ export function ProfileScreen({
           onChange={(text) => patch({ minSalaryLpa: Number(text.replace(/[^0-9.]/g, "")) || 0 })}
         />
         <Pressable style={styles.secondaryButton} onPress={() => patch({ remoteOnly: !profile.remoteOnly })}>
-          <Text style={styles.secondaryButtonText}>{profile.remoteOnly ? "🌍 Remote only: ON" : "🌍 Remote only: OFF"}</Text>
+          <Text style={styles.secondaryButtonText}>{profile.remoteOnly ? "Remote only: ON" : "Remote only: OFF"}</Text>
         </Pressable>
       </View>
 
@@ -759,28 +760,29 @@ function Field({
 
 const styles = StyleSheet.create({
   screen: { padding: 20, gap: 14 },
-  headerCard: { backgroundColor: c.ink, borderRadius: theme.radius.panel, padding: 22, gap: 10, borderWidth: 1, borderColor: c.inkLine, ...theme.shadow.panel },
+  headerCard: { backgroundColor: c.ink, borderRadius: theme.radius.panel, borderCurve: "continuous", padding: 22, gap: 10, borderWidth: 1, borderColor: c.inkLine },
   avatar: { width: 60, height: 60, borderRadius: 30, backgroundColor: c.accent, alignItems: "center", justifyContent: "center" },
   avatarText: { color: c.accentForeground, fontFamily: f.displaySemiBold, fontSize: 24 },
+  profileEyebrow: { color: c.inkMuted, fontFamily: f.sansMedium, fontSize: 11, letterSpacing: 1.6, textTransform: "uppercase" },
   name: { fontFamily: f.displaySemiBold, fontSize: 26, letterSpacing: -0.7, color: c.inkForeground },
-  headlineInput: { backgroundColor: c.inkInput, color: c.inkForeground, borderRadius: theme.radius.input, paddingHorizontal: 14, paddingVertical: 12, fontFamily: f.sans, fontSize: 15 },
-  smallInput: { backgroundColor: c.inkInput, color: c.inkForeground, borderRadius: theme.radius.input, paddingHorizontal: 14, paddingVertical: 10, fontFamily: f.sans, fontSize: 14 },
-  card: { backgroundColor: c.card, borderRadius: theme.radius.card, padding: 18, gap: 12, borderWidth: 1, borderColor: c.border },
+  headlineInput: { minHeight: 48, backgroundColor: c.inkInput, color: c.inkForeground, borderRadius: theme.radius.input, borderCurve: "continuous", paddingHorizontal: 14, paddingVertical: 12, fontFamily: f.sans, fontSize: 15 },
+  smallInput: { minHeight: 44, backgroundColor: c.inkInput, color: c.inkForeground, borderRadius: theme.radius.input, borderCurve: "continuous", paddingHorizontal: 14, paddingVertical: 10, fontFamily: f.sans, fontSize: 14 },
+  card: { backgroundColor: c.card, borderRadius: theme.radius.card, borderCurve: "continuous", padding: 18, gap: 14, borderWidth: 1, borderColor: c.border },
   sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   sectionTitle: { fontFamily: f.displaySemiBold, fontSize: 18, letterSpacing: -0.4, color: c.foreground },
-  addButton: { backgroundColor: c.ink, paddingHorizontal: 14, paddingVertical: 7, borderRadius: theme.radius.pill },
+  addButton: { minHeight: 44, backgroundColor: c.ink, paddingHorizontal: 16, paddingVertical: 11, borderRadius: theme.radius.pill, justifyContent: "center" },
   addButtonText: { color: c.background, fontFamily: f.sansMedium, fontSize: 12 },
   sub: { fontFamily: f.sans, fontSize: 14, color: c.mutedForeground, lineHeight: 20 },
-  input: { backgroundColor: c.card, borderWidth: 1, borderColor: c.inputBorder, borderRadius: theme.radius.input, paddingHorizontal: 16, paddingVertical: 13, fontFamily: f.sans, fontSize: 15, color: c.foreground },
+  input: { minHeight: 50, backgroundColor: c.card, borderWidth: 1, borderColor: c.inputBorder, borderRadius: theme.radius.input, borderCurve: "continuous", paddingHorizontal: 16, paddingVertical: 13, fontFamily: f.sans, fontSize: 15, color: c.foreground },
   multiline: { minHeight: 84, textAlignVertical: "top" },
-  primaryButton: { backgroundColor: c.ink, borderRadius: theme.radius.pill, paddingVertical: 15, alignItems: "center" },
+  primaryButton: { minHeight: 52, backgroundColor: c.ink, borderRadius: theme.radius.pill, paddingHorizontal: 18, paddingVertical: 14, alignItems: "center", justifyContent: "center" },
   primaryButtonText: { color: c.background, fontFamily: f.sansMedium, fontSize: 14 },
-  secondaryButton: { backgroundColor: c.muted, borderRadius: theme.radius.pill, paddingVertical: 13, alignItems: "center" },
+  secondaryButton: { minHeight: 48, backgroundColor: c.muted, borderRadius: theme.radius.pill, paddingHorizontal: 16, paddingVertical: 12, alignItems: "center", justifyContent: "center" },
   secondaryButtonText: { color: c.foreground, fontFamily: f.sansMedium, fontSize: 13 },
   link: { color: c.ink, fontFamily: f.sansMedium, fontSize: 13, textAlign: "center", paddingVertical: 6, textDecorationLine: "underline", textDecorationColor: c.accent },
   notice: { backgroundColor: c.ink, color: c.inkForeground, padding: 14, borderRadius: theme.radius.input, fontFamily: f.sansMedium, fontSize: 13, overflow: "hidden" },
   infoBox: { backgroundColor: c.muted, color: c.mutedForeground, padding: 14, borderRadius: theme.radius.input, fontFamily: f.sans, fontSize: 13, lineHeight: 19, overflow: "hidden" },
-  importPreview: { backgroundColor: c.background, borderRadius: 16, padding: 14, gap: 8, borderWidth: 1, borderColor: c.border },
+  importPreview: { backgroundColor: c.background, borderRadius: 16, borderCurve: "continuous", padding: 14, gap: 8, borderWidth: 1, borderColor: c.border },
   previewTitle: { fontFamily: f.displaySemiBold, fontSize: 15, color: c.foreground },
   previewLine: { fontFamily: f.sans, fontSize: 14, color: c.foreground },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

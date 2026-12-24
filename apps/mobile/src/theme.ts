@@ -17,11 +17,11 @@ export const theme = {
   colors: {
     background: "#f2f1ed",
     card: "#f9f8f4",
-    foreground: "#121311",
+    foreground: "#0e0f0d",
     ink: "#0e0f0d",
     inkForeground: "#f5f3ef",
     inkMuted: "#b5b4b1",
-    accent: "#ff5939",
+    accent: "#ff5534",
     accentForeground: "#0e0f0d",
     muted: "#e7e6e1",
     mutedForeground: "#575752",
@@ -53,22 +53,6 @@ export const theme = {
     panel: 26,
     input: 14,
     pill: 999,
-  },
-  shadow: {
-    card: {
-      shadowColor: "#0c0e0b",
-      shadowOpacity: 0.45,
-      shadowRadius: 30,
-      shadowOffset: { width: 0, height: 20 },
-      elevation: 6,
-    },
-    panel: {
-      shadowColor: "#070907",
-      shadowOpacity: 0.78,
-      shadowRadius: 45,
-      shadowOffset: { width: 0, height: 24 },
-      elevation: 10,
-    },
   },
 } as const;
 

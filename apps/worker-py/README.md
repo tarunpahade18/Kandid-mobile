@@ -11,6 +11,14 @@ Why Python + local library (chosen over Node + Cloud SDK): the open-source
 ~€5.50/mo for, and lets us bring our own cheap model key. Cloud mode is still
 one env flip away when queue volume outgrows one VM.
 
+The worker also refreshes Kandid's shared job catalog at startup and every
+24 hours (`JOB_INGEST_INTERVAL_HOURS` changes the interval). It reads all
+published roles across departments from configured public Greenhouse and
+Ashby employer boards. Jobs are upserted by stable source ID; roles no longer
+on a successfully fetched board are marked inactive. A failed feed leaves its
+last known listings available. Run a one-off sync with `python ingest_jobs.py`.
+Add or remove target employers in `ingest_jobs.py`.
+
 ## Modes (`APPLY_MODE`)
 
 - `simulate` (default): full queue/tailor/log flow, **submits nothing**, no keys needed.

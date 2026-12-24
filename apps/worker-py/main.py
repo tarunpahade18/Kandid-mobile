@@ -40,6 +40,7 @@ APPLY_MODE = os.getenv("APPLY_MODE", "simulate")
 POLL_SECONDS = int(os.getenv("POLL_MS", "3000")) / 1000
 PER_USER_CONCURRENCY = int(os.getenv("PER_USER_CONCURRENCY", "2"))
 MIRROR_KEY = "kandid:apply-queue"
+JOB_INGEST_INTERVAL_SECONDS = max(3600, int(os.getenv("JOB_INGEST_INTERVAL_HOURS", "24")) * 3600)
 
 
 def redis_client():
@@ -400,14 +401,31 @@ def _health_server() -> None:
 
 
 def main() -> None:
+    _health_server()
+    while not os.getenv("DATABASE_URL"):
+        print(f"[{WORKER_ID}] DATABASE_URL is not configured; worker is waiting for secrets.", flush=True)
+        time.sleep(30)
     conn = connect()
     r = redis_client()
-    _health_server()
     mode = "BullMQ/Redis queue" if r else "DB polling (REDIS_URL unset)"
     print(f"[{WORKER_ID}] Shared worker (Browser Use) online. APPLY_MODE={APPLY_MODE}. Queue: {mode}.", flush=True)
     heartbeat(conn, "idle", None)
+    ingest_on_start = os.getenv("JOB_INGEST_ON_START", "1") == "1"
+    next_job_ingest = 0.0 if ingest_on_start else time.monotonic() + JOB_INGEST_INTERVAL_SECONDS
     while True:
         try:
+            if time.monotonic() >= next_job_ingest:
+                from ingest_jobs import sync_all
+
+                total, successful, errors = sync_all(conn)
+                print(
+                    f"[{WORKER_ID}] Daily job sync: {total} roles from {successful} boards; "
+                    f"{len(errors)} feed errors.",
+                    flush=True,
+                )
+                retry_delay = JOB_INGEST_INTERVAL_SECONDS if successful else min(3600, JOB_INGEST_INTERVAL_SECONDS)
+                next_job_ingest = time.monotonic() + retry_delay
+
             claimed = None
             if r is not None:
                 job_msg = pop_from_redis(r)

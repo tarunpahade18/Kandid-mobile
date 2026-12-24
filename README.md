@@ -77,9 +77,18 @@ docker compose up --scale worker=3   # more applying workers as users grow
 
 **Cloudflare Containers vs VM:** `deploy/cloudflare/` hosts the same worker Dockerfile on Cloudflare Containers (standard-1: 4 GiB RAM for Chromium, `sleepAfter=5m`, cron wake every 5 min) — hosting only, our own Chromium inside, not Cloudflare Browser Run. Needs Workers Paid ($5/mo); bursty queue ≈ $5 base + ~$6/mo usage at ~5 awake hrs/day, idle sleeps free. Always-on 24/7 there is $28+/mo, so a flat VM (Contabo/Hetzner ~€5.50/mo, docker compose above) wins once the queue never empties. Start Cloudflare, move to VM when always busy. Deploy: `cd deploy/cloudflare && npm i && npx wrangler secret put DATABASE_URL` (also `REDIS_URL` — use Upstash, `OPENAI_API_KEY`, `COMPOSIO_API_KEY`) `&& npx wrangler deploy`.
 
-## Job ingestion (next step)
+## Daily job ingestion
 
-Seed jobs are placeholders pointing at real ATS/career pages. Real ingestion: poll Greenhouse/Lever/Ashby public job-board APIs for target companies, normalise into `jobs` (source = ats name). Deliberately no LinkedIn/Indeed scraping.
+The Python worker syncs all published roles from a starter set of product and
+service companies on startup and every 24 hours. The first sources use public
+Greenhouse and Ashby feeds; they include engineering and non-engineering roles.
+New postings are upserted into `jobs`, and postings removed from a successfully
+read board are marked inactive. A feed outage leaves that board's previous
+listings intact. Static seed rows are hidden after the first successful live
+feed. Add or remove boards in `apps/worker-py/ingest_jobs.py`, or
+change the interval with `JOB_INGEST_INTERVAL_HOURS` (default 24). Run a
+one-off sync with `python apps/worker-py/ingest_jobs.py` after configuring
+`DATABASE_URL`.
 
 ## Verified / not verified
 

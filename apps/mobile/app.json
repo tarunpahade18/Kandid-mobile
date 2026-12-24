@@ -7,6 +7,7 @@
       "bundleIdentifier": "ai.bytestock.kandid",
       "supportsTablet": true
     },
+    "icon": "./assets/icon.png",
     "name": "Kandid",
     "orientation": "portrait",
     "plugins": [
