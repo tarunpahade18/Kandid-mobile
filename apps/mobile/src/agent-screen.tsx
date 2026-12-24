@@ -125,24 +125,6 @@ export function AgentScreen({ demoMode }: { demoMode: boolean }) {
 
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.screen}>
-      <Text style={styles.eyebrow}>02 / Agent</Text>
-      <Text style={styles.h2}>Quietly relentless<Text style={{ color: c.accent }}>.</Text></Text>
-      <Text style={styles.sub}>
-        One shared VM worker applies for everyone — right-swipes join the queue, get tailored to each job, and submitted
-        on the company's career page.
-      </Text>
-
-      <View style={styles.vmCard}>
-        <View style={styles.vmStatusRow}>
-          <View style={[styles.liveDot, !vm?.workersOnline && styles.liveDotQuiet]} />
-          <Text style={styles.vmText}>{vm?.workersOnline ? "Worker online" : "Worker offline"}</Text>
-        </View>
-        <Text style={styles.vmSub}>
-          {vm ? `${vm.queueLength} in shared queue · ${vm.submittedTotal} submitted all-time` : "Loading…"}
-          {demoMode ? " · demo data" : ""}
-        </Text>
-      </View>
-
       {!!error && <Text style={styles.error}>{error}</Text>}
       {!demoMode && (
         <Pressable style={styles.refreshButton} onPress={load}>

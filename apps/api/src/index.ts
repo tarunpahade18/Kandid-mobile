@@ -15,6 +15,7 @@ import cors from "cors";
 import { and, asc, count, desc, eq, gt, inArray, lt, or } from "drizzle-orm";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createAuth } from "./auth";
+import { extractResumeFile, parseResumeWithAi } from "./resume-ai";
 import { composioConfigured, createGmailConnectLink, disconnectGmail, findGmailConnection } from "./composio";
 import { bullmqPosition, deliverManualOtp, enqueueApplication, queueCounts, redisConfigured } from "./queue";
 
@@ -23,7 +24,7 @@ const auth = createAuth();
 
 app.use(cors({ origin: true, credentials: true }));
 
-/* Better Auth handler must see the raw body â€” mount before express.json(). */
+/* Better Auth handler must see the raw body — mount before express.json(). */
 if (auth) {
   app.all("/api/auth/*", toNodeHandler(auth));
 } else {
@@ -42,9 +43,9 @@ app.get("/health", (_req, res) => {
     ok: true,
     db: Boolean(getDb()),
     auth: Boolean(auth),
-    redis: redisConfigured(), // BullMQ queue; unset â†’ DB polling fallback
+    redis: redisConfigured(), // BullMQ queue; unset → DB polling fallback
     composio: composioConfigured(), // optional Gmail OTP; app works without it
-    hint: getDb() ? undefined : "DATABASE_URL not set yet â€” see README.",
+    hint: getDb() ? undefined : "DATABASE_URL not set yet — see README.",
   });
 });
 
@@ -95,7 +96,7 @@ app.get("/jobs/deck", requireUser, async (req: AuthedRequest, res) => {
   res.json({ jobs: deck });
 });
 
-/* ---------------- swipes â†’ shared queue ---------------- */
+/* ---------------- swipes → shared queue ---------------- */
 
 app.post("/swipes", requireUser, async (req: AuthedRequest, res) => {
   const parsed = swipeBody.safeParse(req.body);
@@ -113,7 +114,7 @@ app.post("/swipes", requireUser, async (req: AuthedRequest, res) => {
 
   if (direction === "left") return res.json({ ok: true, queued: false });
 
-  // Right / super â†’ one row in the SHARED application queue. The VM worker
+  // Right / super → one row in the SHARED application queue. The VM worker
   // (apps/worker) claims rows in order and tailors + applies.
   const [application] = await db
     .insert(applications)
@@ -123,7 +124,7 @@ app.post("/swipes", requireUser, async (req: AuthedRequest, res) => {
       jobId,
       status: "queued",
       priority: direction === "super" ? 1 : 0,
-      logLines: [`Queued at ${new Date().toISOString()} â€” waiting for the shared VM worker.`],
+      logLines: [`Queued at ${new Date().toISOString()} — waiting for the shared VM worker.`],
     })
     .onConflictDoNothing({ target: [applications.userId, applications.jobId] })
     .returning();
@@ -207,7 +208,7 @@ app.get("/queue/status", requireUser, async (_req, res) => {
   res.json(await vmStatus());
 });
 
-/** Anonymised shared-queue activity â€” social proof that the VM is working for everyone. */
+/** Anonymised shared-queue activity — social proof that the VM is working for everyone. */
 app.get("/queue/activity", requireUser, async (_req, res) => {
   const db = getDb()!;
   const rows = await db
@@ -238,6 +239,11 @@ app.get("/profile", requireUser, async (req: AuthedRequest, res) => {
   res.json({ profile: profile ?? null });
 });
 
+app.delete("/profile", requireUser, async (req: AuthedRequest, res) => {
+  await getDb()!.delete(profiles).where(eq(profiles.userId, req.userId!));
+  res.json({ ok: true });
+});
+
 app.put("/profile", requireUser, async (req: AuthedRequest, res) => {
   const parsed = profileBody.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
@@ -253,9 +259,29 @@ app.put("/profile", requireUser, async (req: AuthedRequest, res) => {
   res.json({ profile });
 });
 
+/** Parse a new user's resume with AI and persist the validated JSON as their profile. */
+app.post("/profile/onboard-resume", requireUser, async (req: AuthedRequest, res) => {
+  const uploaded = importResumeFileBody.safeParse(req.body);
+  if (!uploaded.success) return res.status(400).json({ error: uploaded.error.flatten() });
+  if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: "OpenRouter resume parsing is not configured on the API." });
+  try {
+    const text = await extractResumeFile(uploaded.data.fileName, uploaded.data.base64);
+    const parsed = await parseResumeWithAi(text);
+    const db = getDb()!;
+    const [profile] = await db.insert(profiles)
+      .values({ userId: req.userId!, ...parsed, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: profiles.userId, set: { ...parsed, updatedAt: new Date() } })
+      .returning();
+    res.json({ parsed, profile });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Resume import failed.";
+    res.status(message.includes("AI") ? 502 : 422).json({ error: message });
+  }
+});
+
 /**
  * Resume scan: paste text (or LinkedIn "Save to PDF" export text) and get a
- * structured profile back for review. Nothing is saved here â€” the app shows
+ * structured profile back for review. Nothing is saved here — the app shows
  * the parsed sections, the user merges/edits, then PUT /profile persists.
  * Heuristic parser (packages/shared), no AI key needed; LLM-pluggable later.
  */
@@ -289,11 +315,11 @@ app.post("/profile/import-resume-file", requireUser, async (req: AuthedRequest, 
     } else if (["txt", "md", "text"].includes(ext)) {
       text = buffer.toString("utf8");
     } else {
-      return res.status(415).json({ error: "Unsupported file type. Upload a PDF, DOCX, or TXT resume â€” or paste the text instead." });
+      return res.status(415).json({ error: "Unsupported file type. Upload a PDF, DOCX, or TXT resume — or paste the text instead." });
     }
     if (text.trim().length < 40) {
       return res.status(422).json({
-        error: "Couldn't read text from that file (scanned-image PDF?). Paste the resume text instead â€” on LinkedIn: profile â†’ More â†’ Save to PDF, then copy its text.",
+        error: "Couldn't read text from that file (scanned-image PDF?). Paste the resume text instead — on LinkedIn: profile → More → Save to PDF, then copy its text.",
       });
     }
     res.json({ parsed: parseResumeText(text), resumeText: text.slice(0, 60000) });
@@ -304,10 +330,10 @@ app.post("/profile/import-resume-file", requireUser, async (req: AuthedRequest, 
 });
 
 /**
- * LinkedIn import â€” deliberately NOT a scraper. LinkedIn's ToS prohibits
+ * LinkedIn import — deliberately NOT a scraper. LinkedIn's ToS prohibits
  * scraping profiles and they actively block it; we never ask for LinkedIn
  * credentials. The supported path: store the URL, and import the data the
- * user exports themselves (LinkedIn â†’ profile â†’ More â†’ Save to PDF, then
+ * user exports themselves (LinkedIn → profile → More → Save to PDF, then
  * upload/paste it into the resume scan above, which understands that format).
  */
 app.post("/profile/import-linkedin", requireUser, async (req: AuthedRequest, res) => {
@@ -326,7 +352,7 @@ app.post("/profile/import-linkedin", requireUser, async (req: AuthedRequest, res
     imported: false,
     message:
       "LinkedIn blocks profile scraping (and their ToS forbids it), so we saved your URL but didn't pull data from it. " +
-      "To import: on LinkedIn open your profile â†’ More â†’ Save to PDF, then upload that PDF (or paste its text) in Scan resume â€” we parse that format directly.",
+      "To import: on LinkedIn open your profile → More → Save to PDF, then upload that PDF (or paste its text) in Scan resume — we parse that format directly.",
   });
 });
 
@@ -337,7 +363,7 @@ app.post("/profile/import-linkedin", requireUser, async (req: AuthedRequest, res
 
 app.post("/profile/connect-gmail", requireUser, async (req: AuthedRequest, res) => {
   if (!composioConfigured()) {
-    return res.status(503).json({ error: "Gmail connect isn't configured on the server yet (COMPOSIO_API_KEY). The app works fine without it â€” OTPs will ask you in the Agent tab." });
+    return res.status(503).json({ error: "Gmail connect isn't configured on the server yet (COMPOSIO_API_KEY). The app works fine without it — OTPs will ask you in the Agent tab." });
   }
   try {
     const connectUrl = await createGmailConnectLink(req.userId!);
@@ -382,11 +408,11 @@ app.delete("/profile/connect-gmail", requireUser, async (req: AuthedRequest, res
 
 /**
  * Manual OTP entry (Agent tab prompt). Code transits Redis (2-min TTL,
- * deleted on worker read) â€” never stored in Postgres, never logged.
+ * deleted on worker read) — never stored in Postgres, never logged.
  */
 app.post("/applications/:id/otp", requireUser, async (req: AuthedRequest, res) => {
   const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
-  if (!/^\d{4,8}$/.test(code)) return res.status(400).json({ error: "Enter the 4â€“8 digit code from your email." });
+  if (!/^\d{4,8}$/.test(code)) return res.status(400).json({ error: "Enter the 4–8 digit code from your email." });
   const db = getDb()!;
   const [application] = await db.select().from(applications).where(eq(applications.id, req.params.id));
   if (!application || application.userId !== req.userId) return res.status(404).json({ error: "Application not found." });
@@ -396,16 +422,9 @@ app.post("/applications/:id/otp", requireUser, async (req: AuthedRequest, res) =
   res.json({ ok: true }); // code deliberately not echoed/logged
 });
 
-export { app };
-
-// Vercel imports the Express app as a serverless function. Docker and local
-// development still start the HTTP listener directly.
-if (process.env.VERCEL !== "1") {
-  const port = Number(process.env.PORT ?? 4000);
-  app.listen(port, () => {
-    console.log(`Kandid API on http://localhost:${port}`);
-    if (!getDb()) console.warn("âš ï¸  DATABASE_URL not set â€” /health works, everything else returns 503 until you add env. See README.");
-    if (!process.env.BETTER_AUTH_SECRET) console.warn("âš ï¸  BETTER_AUTH_SECRET not set â€” auth disabled until you add env.");
-  });
-}
-
+const port = Number(process.env.PORT ?? 4000);
+app.listen(port, () => {
+  console.log(`Kandid API on http://localhost:${port}`);
+  if (!getDb()) console.warn("⚠️  DATABASE_URL not set — /health works, everything else returns 503 until you add env. See README.");
+  if (!process.env.BETTER_AUTH_SECRET) console.warn("⚠️  BETTER_AUTH_SECRET not set — auth disabled until you add env.");
+});

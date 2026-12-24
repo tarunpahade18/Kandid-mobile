@@ -5,13 +5,15 @@
     },
     "ios": {
       "bundleIdentifier": "ai.bytestock.kandid",
+      "usesAppleSignIn": true,
       "supportsTablet": true
     },
     "icon": "./assets/icon.png",
     "name": "Kandid",
     "orientation": "portrait",
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-apple-authentication"
     ],
     "scheme": "kandid",
     "slug": "kandid",

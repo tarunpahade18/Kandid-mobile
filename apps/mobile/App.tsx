@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Animated,
   PanResponder,
   Pressable,
@@ -11,11 +12,16 @@ import {
   Text,
   TextInput,
   View,
+  Platform,
 } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import * as AppleAuthentication from "expo-apple-authentication";
+import * as Crypto from "expo-crypto";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { apiJson, authClient } from "./src/auth-client";
 import { AgentScreen } from "./src/agent-screen";
 import { ProfileScreen } from "./src/profile-screen";
+import { ResumeOnboarding } from "./src/resume-onboarding";
 import { sampleJobs } from "./src/sample-jobs";
 import { c, f, theme } from "./src/theme";
 import { useFonts } from "expo-font";
@@ -26,7 +32,7 @@ import { Geist_400Regular } from "@expo-google-fonts/geist/400Regular";
 import { Geist_500Medium } from "@expo-google-fonts/geist/500Medium";
 import { Geist_600SemiBold } from "@expo-google-fonts/geist/600SemiBold";
 
-type Tab = "discover" | "agent" | "matches" | "profile";
+type Tab = "discover" | "agent" | "resume" | "profile";
 type Direction = "left" | "right" | "super";
 
 export default function App() {
@@ -41,11 +47,23 @@ export default function App() {
   });
   const [tab, setTab] = useState<Tab>("discover");
   const [demoMode, setDemoMode] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState<boolean | null>(null);
 
-  if (isPending || !fontsLoaded) {
+  useEffect(() => {
+    if (!session?.user?.id) { setNeedsOnboarding(null); return; }
+    let cancelled = false;
+    setNeedsOnboarding(null);
+    apiJson<{ profile: { resumeText?: string } | null }>("/profile")
+      .then(({ profile }) => { if (!cancelled) setNeedsOnboarding(!profile?.resumeText?.trim()); })
+      .catch(() => { if (!cancelled) setNeedsOnboarding(false); });
+    return () => { cancelled = true; };
+  }, [session?.user?.id]);
+
+  if (isPending || !fontsLoaded || (session && needsOnboarding === null)) {
     return (
       <SafeAreaProvider>
         <View style={styles.center}>
+          <Image source={require("./assets/icon.png")} style={{ width: 96, height: 96, borderRadius: 24 }} resizeMode="contain" />
           <ActivityIndicator size="large" color={c.accent} />
         </View>
       </SafeAreaProvider>
@@ -64,16 +82,19 @@ export default function App() {
 
         {!session && !demoMode ? (
           <AuthScreen onDemo={() => setDemoMode(true)} />
+        ) : needsOnboarding && !demoMode ? (
+          <ResumeOnboarding onComplete={() => { setNeedsOnboarding(false); setTab("resume"); }} />
         ) : (
           <>
             <View style={{ flex: 1 }}>
               {tab === "discover" && <Discover demoMode={demoMode} />}
               {tab === "agent" && <AgentScreen demoMode={demoMode} />}
-              {tab === "matches" && <Matches demoMode={demoMode} />}
+              {tab === "resume" && <ProfileScreen demoMode={demoMode} name={session?.user?.name ?? "Demo user"} onSignOut={async () => { setDemoMode(false); await authClient.signOut().catch(() => {}); }} onProfileDeleted={() => setNeedsOnboarding(true)} showAccountActions={false} />}
               {tab === "profile" && (
                 <ProfileScreen
                   demoMode={demoMode}
                   name={session?.user?.name ?? "Demo user"}
+                  onProfileDeleted={() => setNeedsOnboarding(true)}
                   onSignOut={async () => {
                     setDemoMode(false);
                     await authClient.signOut().catch(() => {});
@@ -84,12 +105,12 @@ export default function App() {
             <View style={styles.tabBar} accessibilityRole="tablist">
               {(
                 [
-                  ["discover", "Discover"],
-                  ["agent", "Agent"],
-                  ["matches", "Matches"],
-                  ["profile", "Profile"],
-                ] as [Tab, string][]
-              ).map(([key, label]) => (
+                  ["discover", "Discover", "search-outline", "search"],
+                  ["agent", "Agent", "sparkles-outline", "sparkles"],
+                  ["resume", "Resume", "document-text-outline", "document-text"],
+                  ["profile", "Profile", "person-outline", "person"],
+                ] as [Tab, string, keyof typeof Ionicons.glyphMap, keyof typeof Ionicons.glyphMap][]
+              ).map(([key, label, icon, activeIcon]) => (
                 <Pressable
                   key={key}
                   accessibilityRole="tab"
@@ -98,7 +119,7 @@ export default function App() {
                   onPress={() => setTab(key)}
                   style={styles.tabButton}
                 >
-                  <View style={[styles.tabDot, tab !== key && styles.tabDotHidden]} />
+                  <Ionicons name={tab === key ? activeIcon : icon} size={21} color={tab === key ? c.accent : c.inkMuted} />
                   <Text style={[styles.tabLabel, tab === key && styles.tabLabelActive]}>{label}</Text>
                 </Pressable>
               ))}
@@ -120,6 +141,12 @@ function AuthScreen({ onDemo }: { onDemo: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+    void AppleAuthentication.isAvailableAsync().then(setAppleAvailable).catch(() => setAppleAvailable(false));
+  }, []);
 
   async function submit() {
     setBusy(true);
@@ -132,6 +159,46 @@ function AuthScreen({ onDemo }: { onDemo: () => void }) {
       if (result.error) setError(result.error.message ?? "Auth failed. Is the API running with env set?");
     } catch {
       setError("Can't reach the API. Check EXPO_PUBLIC_API_URL and that apps/api is running.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signInWithApple() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const nonce = Crypto.randomUUID();
+      const hashedNonce = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, nonce);
+      const credential = await AppleAuthentication.signInAsync({
+        nonce: hashedNonce,
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      if (!credential.identityToken) throw new Error("Apple did not return an identity token. Please try again.");
+      const result = await authClient.signIn.social({
+        provider: "apple",
+        idToken: {
+          token: credential.identityToken,
+          nonce,
+          user: {
+            email: credential.email ?? undefined,
+            name: {
+              firstName: credential.fullName?.givenName ?? undefined,
+              lastName: credential.fullName?.familyName ?? undefined,
+            },
+          },
+        },
+      });
+      if (result.error) setError(result.error.message ?? "Apple sign in failed.");
+    } catch (cause) {
+      const code = (cause as { code?: string })?.code;
+      if (code !== "ERR_REQUEST_CANCELED") {
+        setError(cause instanceof Error ? cause.message : "Apple sign in failed. Please try again.");
+      }
     } finally {
       setBusy(false);
     }
@@ -156,6 +223,15 @@ function AuthScreen({ onDemo }: { onDemo: () => void }) {
       <Pressable style={styles.primaryButton} onPress={submit} disabled={busy}>
         <Text style={styles.primaryButtonText}>{busy ? "…" : mode === "signUp" ? "Create account" : "Sign in"}</Text>
       </Pressable>
+      {appleAvailable && (
+        <AppleAuthentication.AppleAuthenticationButton
+          buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+          buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+          cornerRadius={theme.radius.pill}
+          style={{ width: "100%", height: 52, opacity: busy ? 0.6 : 1 }}
+          onPress={signInWithApple}
+        />
+      )}
       <Pressable onPress={() => setMode(mode === "signUp" ? "signIn" : "signUp")}>
         <Text style={styles.link}>{mode === "signUp" ? "Already have an account? Sign in" : "New here? Create account"}</Text>
       </Pressable>
@@ -254,7 +330,7 @@ function Discover({ demoMode }: { demoMode: boolean }) {
       {!top ? (
         <View style={styles.center}>
           <Text style={styles.h2}>Deck empty<Text style={{ color: c.accent }}>.</Text></Text>
-          <Text style={styles.sub}>No roles left in this deck. Check Agent for queue activity and Matches for submitted applications.</Text>
+          <Text style={styles.sub}>No roles left in this deck. Check Agent for queue activity and Resume for your saved details.</Text>
           <Pressable style={styles.primaryButton} onPress={load}>
             <Text style={styles.primaryButtonText}>Reload deck</Text>
           </Pressable>
@@ -399,7 +475,7 @@ const styles = StyleSheet.create({
   applyActionText: { color: c.inkForeground },
   hint: { textAlign: "center", color: c.mutedForeground, fontFamily: f.sans, fontSize: 12 },
   tabBar: { flexDirection: "row", borderTopWidth: 1, borderTopColor: c.inkLine, backgroundColor: c.ink, paddingHorizontal: 6, paddingTop: 8, paddingBottom: 6, minHeight: 62 },
-  tabButton: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", gap: 4 },
+  tabButton: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", gap: 3 },
   tabDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.accent },
   tabDotHidden: { opacity: 0 },
   tabLabel: { fontFamily: f.sansMedium, fontSize: 12, color: c.inkMuted },
