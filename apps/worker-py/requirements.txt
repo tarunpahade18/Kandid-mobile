@@ -1,0 +1,4 @@
+# Pin browser-use exactly — releases move fast and can break APIs.
+browser-use==1.0.4
+psycopg[binary]>=3.2
+python-dotenv>=1.0

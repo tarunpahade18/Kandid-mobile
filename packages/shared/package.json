@@ -1,0 +1,17 @@
+{
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  },
+  "main": "src/index.ts",
+  "name": "@swipe-jobs/shared",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "types": "src/index.ts",
+  "version": "0.1.0",
+  "type": "module"
+}

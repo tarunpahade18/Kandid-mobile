@@ -1,0 +1,26 @@
+{
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.0",
+    "drizzle-orm": "^0.44.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.13",
+    "dotenv": "^16.4.5",
+    "drizzle-kit": "^0.31.0",
+    "typescript": "^5.6.3"
+  },
+  "main": "src/index.ts",
+  "name": "@swipe-jobs/db",
+  "private": true,
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "typecheck": "tsc --noEmit"
+  },
+  "types": "src/index.ts",
+  "version": "0.1.0",
+  "type": "module"
+}

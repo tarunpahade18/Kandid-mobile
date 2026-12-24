@@ -1,0 +1,212 @@
+import type { Job } from "@swipe-jobs/shared";
+import React, { useCallback, useEffect, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { apiJson } from "./auth-client";
+import { c, f, theme } from "./theme";
+
+/**
+ * Agent page (restored — Tarun: "agent page was good, it showed the agent
+ * activity, keep it"). Shows the shared VM worker status, your applications
+ * in the shared queue with tailoring + logs, and anonymised platform
+ * activity. Polls every 4s while open.
+ */
+
+interface ApplicationRow {
+  application: {
+    id: string;
+    status: string;
+    tailoredCoverNote: string;
+    matchedKeywords: string[];
+    matchScore: number;
+    logLines: string[];
+    createdAt: string;
+  };
+  job: Job;
+  queuePosition: number | null;
+}
+
+interface VmStatus {
+  workersOnline: number;
+  queueLength: number;
+  submittedTotal: number;
+  worker: { workerId: string; status: string } | null;
+}
+
+interface ActivityRow {
+  status: string;
+  company: string;
+  role: string;
+  createdAt: string;
+  who: string;
+}
+
+const demoRows: ApplicationRow[] = [
+  {
+    application: {
+      id: "demo-1",
+      status: "applying",
+      tailoredCoverNote:
+        "Hi Razorpay team — I'm Tarun, React Native developer building Bytestock AI. Relevant work: Insect Catch — Pokémon Go for insects.",
+      matchedKeywords: ["React Native", "TypeScript"],
+      matchScore: 92,
+      logLines: [
+        "Queued — waiting for the shared VM worker.",
+        "Tailored for Razorpay — 92% keyword match (React Native, TypeScript).",
+        "[browser-use:simulate] Would open the Razorpay career page and fill the form.",
+      ],
+      createdAt: new Date().toISOString(),
+    },
+    job: {
+      id: "demo-job-1",
+      company: "Razorpay",
+      role: "React Native Engineer",
+      location: "Bengaluru",
+      remote: true,
+      salaryMinLpa: 24,
+      salaryMaxLpa: 36,
+      skills: ["React Native", "TypeScript"],
+      pitch: "",
+      perks: [],
+      applyUrl: "",
+      source: "greenhouse",
+    },
+    queuePosition: 1,
+  },
+];
+
+const demoActivity: ActivityRow[] = [
+  { status: "submitted", company: "CRED", role: "Frontend Engineer", createdAt: new Date().toISOString(), who: "A***" },
+  { status: "tailoring", company: "Zerodha", role: "Mobile Engineer", createdAt: new Date().toISOString(), who: "R***" },
+  { status: "queued", company: "Swiggy", role: "SDE-1", createdAt: new Date().toISOString(), who: "P***" },
+];
+
+export function AgentScreen({ demoMode }: { demoMode: boolean }) {
+  const [rows, setRows] = useState<ApplicationRow[]>(demoMode ? demoRows : []);
+  const [vm, setVm] = useState<VmStatus | null>(
+    demoMode ? { workersOnline: 1, queueLength: 4, submittedTotal: 128, worker: { workerId: "vm-worker-01", status: "processing" } } : null,
+  );
+  const [activity, setActivity] = useState<ActivityRow[]>(demoMode ? demoActivity : []);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    if (demoMode) return;
+    try {
+      const data = await apiJson<{ applications: ApplicationRow[]; vm: VmStatus }>("/applications");
+      setRows(data.applications);
+      setVm(data.vm);
+      setError("");
+      const feed = await apiJson<{ activity: ActivityRow[] }>("/queue/activity").catch(() => null);
+      if (feed) setActivity(feed.activity.slice(-12).reverse());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load agent activity");
+    }
+  }, [demoMode]);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  return (
+    <ScrollView contentContainerStyle={styles.screen}>
+      <Text style={styles.eyebrow}>01 / Agent</Text>
+      <Text style={styles.h2}>Quietly relentless<Text style={{ color: c.accent }}>.</Text></Text>
+      <Text style={styles.sub}>
+        One shared VM worker applies for everyone — right-swipes join the queue, get tailored to each job, and submitted
+        on the company's career page.
+      </Text>
+
+      <View style={styles.vmCard}>
+        <Text style={styles.vmText}>
+          {vm?.workersOnline
+            ? `🟢 ${vm.worker?.workerId ?? "VM"} online (${vm.worker?.status ?? "idle"})`
+            : "🔴 VM worker offline — start apps/worker-py on your VPS"}
+        </Text>
+        <Text style={styles.vmSub}>
+          {vm ? `${vm.queueLength} in shared queue · ${vm.submittedTotal} submitted all-time` : "Loading…"}
+          {demoMode ? " · demo data" : ""}
+        </Text>
+      </View>
+
+      {!!error && <Text style={styles.error}>{error}</Text>}
+      {!demoMode && (
+        <Pressable style={styles.refreshButton} onPress={load}>
+          <Text style={styles.refreshText}>↻ Refresh activity</Text>
+        </Pressable>
+      )}
+
+      <Text style={styles.sectionTitle}>Your applications</Text>
+      {rows.length === 0 && <Text style={styles.sub}>No applications yet — swipe right on Discover and the agent picks it up.</Text>}
+      {rows.map(({ application, job, queuePosition }) => (
+        <View key={application.id} style={styles.listCard}>
+          <Text style={styles.company}>
+            {job.company} — {job.role}
+          </Text>
+          <Text style={styles.meta}>
+            Status: {application.status}
+            {queuePosition ? ` · #${queuePosition} in shared queue` : ""}
+            {application.matchScore ? ` · ${application.matchScore}% tailored match` : ""}
+          </Text>
+          {!!application.matchedKeywords.length && (
+            <Text style={styles.sub}>Matched: {application.matchedKeywords.join(", ")}</Text>
+          )}
+          {!!application.tailoredCoverNote && <Text style={styles.coverNote}>“{application.tailoredCoverNote}”</Text>}
+          {application.logLines.slice(-5).map((line, i) => (
+            <Text key={i} style={styles.logLine}>
+              {line}
+            </Text>
+          ))}
+        </View>
+      ))}
+
+      <Text style={styles.sectionTitle}>Agent activity</Text>
+      {activity.length === 0 && <Text style={styles.sub}>No activity yet.</Text>}
+      {activity.map((row, i) => (
+        <View key={i} style={styles.activityRow}>
+          <Text style={styles.activityText}>
+            {statusIcon(row.status)} {row.who} → {row.company} · {row.role}
+          </Text>
+          <Text style={styles.activityStatus}>{row.status}</Text>
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+function statusIcon(status: string): string {
+  switch (status) {
+    case "submitted":
+      return "✅";
+    case "applying":
+      return "🖥️";
+    case "tailoring":
+      return "✂️";
+    case "failed":
+      return "⚠️";
+    default:
+      return "⏳";
+  }
+}
+
+const styles = StyleSheet.create({
+  screen: { padding: 20, gap: 14 },
+  eyebrow: { fontFamily: f.sansMedium, fontSize: 11, letterSpacing: 1.8, textTransform: "uppercase", color: c.mutedForeground },
+  h2: { fontFamily: f.displaySemiBold, fontSize: 28, letterSpacing: -0.9, color: c.foreground },
+  sectionTitle: { fontFamily: f.sansMedium, fontSize: 11, letterSpacing: 1.8, textTransform: "uppercase", color: c.mutedForeground, marginTop: 10 },
+  sub: { fontFamily: f.sans, fontSize: 14, color: c.mutedForeground, lineHeight: 20 },
+  error: { color: c.destructive, fontFamily: f.sans, fontSize: 14 },
+  vmCard: { backgroundColor: c.ink, borderRadius: theme.radius.panel, padding: 20, gap: 6, borderWidth: 1, borderColor: c.inkLine, ...theme.shadow.panel },
+  vmText: { color: c.inkForeground, fontFamily: f.sansSemiBold, fontSize: 15 },
+  vmSub: { color: c.inkMuted, fontFamily: f.sans, fontSize: 13 },
+  refreshButton: { alignSelf: "flex-start", backgroundColor: c.ink, paddingHorizontal: 16, paddingVertical: 9, borderRadius: theme.radius.pill },
+  refreshText: { fontFamily: f.sansMedium, fontSize: 13, color: c.background },
+  listCard: { backgroundColor: c.card, borderRadius: theme.radius.card, padding: 18, gap: 6, borderWidth: 1, borderColor: c.border },
+  company: { fontFamily: f.displaySemiBold, fontSize: 17, letterSpacing: -0.4, color: c.foreground },
+  meta: { fontFamily: f.sansMedium, fontSize: 13, color: c.ink75 },
+  coverNote: { fontFamily: f.sans, fontStyle: "italic", color: c.mutedForeground, fontSize: 14, lineHeight: 20 },
+  logLine: { fontFamily: "monospace", fontSize: 12, color: c.mutedForeground },
+  activityRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: c.card, borderRadius: theme.radius.input, paddingHorizontal: 14, paddingVertical: 11, borderWidth: 1, borderColor: c.border },
+  activityText: { fontFamily: f.sans, fontSize: 14, color: c.foreground, flex: 1 },
+  activityStatus: { fontFamily: f.sansSemiBold, fontSize: 11, letterSpacing: 1.2, color: c.accent, textTransform: "uppercase" },
+});

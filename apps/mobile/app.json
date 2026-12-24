@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "android": {
+      "package": "ai.bytestock.candidhire"
+    },
+    "ios": {
+      "bundleIdentifier": "ai.bytestock.candidhire",
+      "supportsTablet": true
+    },
+    "name": "Candid Hire",
+    "orientation": "portrait",
+    "plugins": [
+      "expo-secure-store"
+    ],
+    "scheme": "candidhire",
+    "slug": "candid-hire",
+    "userInterfaceStyle": "light",
+    "version": "1.0.0",
+    "backgroundColor": "#f2f1ed"
+  }
+}
