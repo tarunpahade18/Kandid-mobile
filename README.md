@@ -75,12 +75,12 @@ docker compose up --build   # worker simulate mode by default — no keys, submi
 docker compose up --scale worker=3   # more applying workers as users grow
 ```
 
-**Cloudflare Containers vs VM:** `deploy/cloudflare/` hosts the same worker Dockerfile on Cloudflare Containers (standard-1: 4 GiB RAM for Chromium, `sleepAfter=5m`, cron wake every 5 min) — hosting only, our own Chromium inside, not Cloudflare Browser Run. Needs Workers Paid ($5/mo); bursty queue ≈ $5 base + ~$6/mo usage at ~5 awake hrs/day, idle sleeps free. Always-on 24/7 there is $28+/mo, so a flat VM (Contabo/Hetzner ~€5.50/mo, docker compose above) wins once the queue never empties. Start Cloudflare, move to VM when always busy. Deploy: `cd deploy/cloudflare && npm i && npx wrangler secret put DATABASE_URL` (also `REDIS_URL` — use Upstash, `OPENAI_API_KEY`, `COMPOSIO_API_KEY`) `&& npx wrangler deploy`.
+**Cloudflare daily scraper:** `deploy/cloudflare/` runs a scheduled Worker that syncs public Greenhouse and Ashby feeds daily into Neon. Set the `DATABASE_URL` Worker secret to enable writes. The Python worker above remains the application processor for queued applications; Cloudflare's daily Worker handles job ingestion.
 
 ## Daily job ingestion
 
-The Python worker syncs all published roles from a starter set of product and
-service companies on startup and every 24 hours. The first sources use public
+Both the Python worker and Cloudflare's scheduled Worker sync all published roles from a starter set of product and
+service companies. The Python worker syncs at startup and every 24 hours. The Cloudflare Worker runs daily at 03:17 UTC. The sources use public
 Greenhouse and Ashby feeds; they include engineering and non-engineering roles.
 New postings are upserted into `jobs`, and postings removed from a successfully
 read board are marked inactive. A feed outage leaves that board's previous

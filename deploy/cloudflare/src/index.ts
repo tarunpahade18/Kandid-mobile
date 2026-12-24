@@ -1,115 +1,159 @@
-import { DurableObject } from "cloudflare:workers";
+import { neon } from "@neondatabase/serverless";
 
 interface Env {
-  KandidWorker: DurableObjectNamespace<KandidWorker>;
   DATABASE_URL?: string;
-  REDIS_URL?: string;
-  APPLY_MODE?: string;
-  OPENAI_API_KEY?: string;
-  ANTHROPIC_API_KEY?: string;
-  GOOGLE_API_KEY?: string;
-  BROWSER_USE_API_KEY?: string;
-  COMPOSIO_API_KEY?: string;
 }
 
-const PORT = 8080;
-const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
-const REQUIRED = ["DATABASE_URL"] as const;
+const BOARDS = [
+  ["greenhouse", "airbnb", "Airbnb"],
+  ["greenhouse", "anthropic", "Anthropic"],
+  ["greenhouse", "asana", "Asana"],
+  ["greenhouse", "cloudflare", "Cloudflare"],
+  ["greenhouse", "discord", "Discord"],
+  ["greenhouse", "figma", "Figma"],
+  ["greenhouse", "mercury", "Mercury"],
+  ["greenhouse", "ramp", "Ramp"],
+  ["greenhouse", "stripe", "Stripe"],
+  ["greenhouse", "vercel", "Vercel"],
+  ["ashby", "linear", "Linear"],
+  ["ashby", "notion", "Notion"],
+  ["ashby", "perplexity", "Perplexity"],
+  ["ashby", "replit", "Replit"],
+  ["ashby", "supabase", "Supabase"],
+  ["ashby", "webflow", "Webflow"],
+] as const;
 
-function missingSecrets(env: Env): string[] {
-  return REQUIRED.filter((name) => !env[name]);
+const KEYWORDS = [
+  "account management", "accounting", "analytics", "android", "artificial intelligence",
+  "aws", "brand", "business development", "cloud", "communications", "content",
+  "customer experience", "customer success", "customer support", "data", "design",
+  "engineering", "finance", "growth", "human resources", "ios", "java", "javascript",
+  "legal", "machine learning", "management", "marketing", "operations", "partnerships",
+  "people", "product", "program management", "project management", "python", "react",
+  "recruiting", "research", "rust", "sales", "security", "software", "support",
+  "typescript", "ux", "writing",
+];
+
+type Job = {
+  id: string; company: string; role: string; location: string; remote: boolean;
+  skills: string[]; pitch: string; apply_url: string; source: "greenhouse" | "ashby";
+};
+
+function plain(value: unknown, limit = 320): string {
+  const text = String(value ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ").trim();
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit).replace(/\s+\S*$/, "").replace(/[.,;:]+$/, "")}…`;
 }
 
-export class KandidWorker extends DurableObject<Env> {
-  private starting: Promise<void> | undefined;
+function keywords(title: string, categories: string[], description: string): string[] {
+  const text = `${title} ${categories.join(" ")} ${description}`.toLowerCase();
+  return [...new Set([
+    ...KEYWORDS.filter((word) => text.includes(word)),
+    ...categories.map((item) => plain(item, 80)).filter(Boolean),
+  ])].slice(0, 12);
+}
 
-  async fetch(request: Request): Promise<Response> {
-    const missing = missingSecrets(this.env);
-    if (missing.length) {
-      return Response.json(
-        { ok: false, configured: false, missing },
-        { status: 503 },
-      );
-    }
+async function normalize(provider: "greenhouse" | "ashby", raw: Record<string, any>, board: string, company: string): Promise<Job | null> {
+  const externalId = String(raw.id ?? "").trim();
+  const role = plain(raw.title, 160);
+  const applyUrl = String(provider === "greenhouse" ? raw.absolute_url : raw.applyUrl || raw.jobUrl || "").trim();
+  if (!externalId || !role || !applyUrl || (provider === "ashby" && raw.isListed === false)) return null;
 
-    this.starting ??= this.startAndWaitForPort().finally(() => {
-      this.starting = undefined;
-    });
-    await this.starting;
-    const url = new URL(request.url);
-    url.protocol = "http:";
-    url.host = "container";
-    const forwarded = new Request(url, request);
-    forwarded.headers.delete("host");
-    return this.ctx.container!.getTcpPort(PORT).fetch(forwarded);
+  let location = "Location not listed";
+  let remote = false;
+  let categories: string[] = [];
+  let description = "";
+  if (provider === "greenhouse") {
+    location = plain(raw.location?.name, 140) || location;
+    categories = [raw.metadata, raw.departments, raw.offices].flatMap((items: any) =>
+      Array.isArray(items) ? items.map((item: any) => item?.value || item?.name).filter(Boolean) : [],
+    );
+    description = plain(raw.content, 5000);
+    remote = location.toLowerCase().includes("remote");
+  } else {
+    const locations = [raw.location, ...(Array.isArray(raw.secondaryLocations) ? raw.secondaryLocations : [])]
+      .map((item: any) => typeof item === "object" ? item?.location || item?.name || "" : String(item ?? ""))
+      .filter(Boolean);
+    location = plain(locations.join(", "), 140) || location;
+    categories = [raw.department, raw.team, raw.employmentType].filter(Boolean);
+    description = plain(raw.descriptionPlain || raw.descriptionHtml, 5000);
+    remote = raw.isRemote === true || String(raw.isRemote).toLowerCase() === "true" ||
+      String(raw.workplaceType || "").toLowerCase().includes("remote") || location.toLowerCase().includes("remote");
   }
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(externalId));
+  const suffix = [...new Uint8Array(digest)].slice(0, 16).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const id = `ing_${provider}_${board}_${suffix}`;
+  return {
+    id, company, role, location, remote,
+    skills: keywords(role, categories, description),
+    pitch: plain(description) || `${role} role at ${company}. Open the employer listing for full details.`,
+    apply_url: applyUrl, source: provider,
+  };
+}
 
-  private async startAndWaitForPort(): Promise<void> {
-    const container = this.ctx.container!;
-    if (!container.running) {
-      const lastIngest = (await this.ctx.storage.get<number>("lastJobIngestAt")) ?? 0;
-      const runIngest = Date.now() - lastIngest >= 24 * 60 * 60 * 1000;
-      container.start({
-        image: container.images.base,
-        instance: "standard-1",
-        enableInternet: true,
-        env: {
-          DATABASE_URL: this.env.DATABASE_URL!,
-          REDIS_URL: this.env.REDIS_URL ?? "",
-          APPLY_MODE: this.env.APPLY_MODE ?? "simulate",
-          WORKER_ID: "cf-worker-01",
-          JOB_INGEST_ON_START: runIngest ? "1" : "0",
-          OPENAI_API_KEY: this.env.OPENAI_API_KEY ?? "",
-          ANTHROPIC_API_KEY: this.env.ANTHROPIC_API_KEY ?? "",
-          GOOGLE_API_KEY: this.env.GOOGLE_API_KEY ?? "",
-          BROWSER_USE_API_KEY: this.env.BROWSER_USE_API_KEY ?? "",
-          COMPOSIO_API_KEY: this.env.COMPOSIO_API_KEY ?? "",
-        },
-      });
-      if (runIngest) await this.ctx.storage.put("lastJobIngestAt", Date.now());
-    }
-    await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
-
-    const port = container.getTcpPort(PORT);
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 100; attempt++) {
-      try {
-        const response = await port.fetch("http://container/health", {
-          signal: AbortSignal.timeout(1000),
-        });
-        await response.body?.cancel();
-        if (response.ok) return;
-        lastError = new Error(`Health check returned ${response.status}`);
-      } catch (error) {
-        lastError = error;
-      }
-      await scheduler.wait(200);
-    }
-    throw new Error("Container did not become ready on port 8080", { cause: lastError });
+async function syncBoard(sql: ReturnType<typeof neon>, provider: "greenhouse" | "ashby", board: string, company: string) {
+  const url = provider === "greenhouse"
+    ? `https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`
+    : `https://api.ashbyhq.com/posting-api/job-board/${board}`;
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    response = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "KandidJobFeed/1.0" } });
+    if (response.ok) break;
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
   }
+  if (!response?.ok) throw new Error(`${provider}/${board} returned HTTP ${response?.status ?? "no response"}`);
+  const payload = await response.json() as { jobs?: Record<string, any>[] };
+  if (!Array.isArray(payload.jobs)) throw new Error(`${provider}/${board} response has no jobs array`);
+  const normalized = await Promise.all(payload.jobs.map((raw) => normalize(provider, raw, board, company)));
+  const jobs = normalized.filter((job): job is Job => job !== null);
+  const prefix = `ing_${provider}_${board}_`;
+  if (jobs.length) {
+    await sql.query(
+      `INSERT INTO jobs (id, company, role, location, remote, salary_min_lpa, salary_max_lpa, skills, pitch, perks, apply_url, source, active)
+       SELECT x.id, x.company, x.role, x.location, x.remote, NULL, NULL, x.skills, x.pitch, '[]'::jsonb, x.apply_url, x.source, true
+       FROM jsonb_to_recordset($1::jsonb) AS x(id text, company text, role text, location text, remote boolean, skills jsonb, pitch text, apply_url text, source text)
+       ON CONFLICT (id) DO UPDATE SET company=EXCLUDED.company, role=EXCLUDED.role, location=EXCLUDED.location,
+         remote=EXCLUDED.remote, skills=EXCLUDED.skills, pitch=EXCLUDED.pitch, apply_url=EXCLUDED.apply_url,
+         source=EXCLUDED.source, active=true`,
+      [JSON.stringify(jobs)],
+    );
+    await sql.query("UPDATE jobs SET active=false WHERE left(id, $1)= $2 AND NOT (id = ANY($3::text[]))", [prefix.length, prefix, jobs.map((job) => job.id)]);
+  } else {
+    await sql.query("UPDATE jobs SET active=false WHERE left(id, $1)= $2", [prefix.length, prefix]);
+  }
+  return jobs.length;
+}
+
+async function syncAll(databaseUrl: string) {
+  const sql = neon(databaseUrl);
+  let total = 0;
+  let successful = 0;
+  const errors: string[] = [];
+  for (const [provider, board, company] of BOARDS) {
+    try {
+      total += await syncBoard(sql, provider, board, company);
+      successful++;
+    } catch (error) {
+      errors.push(`${provider}/${board}: ${error instanceof Error ? error.message : "feed failed"}`);
+    }
+  }
+  console.log(JSON.stringify({ event: "daily_job_sync", total, successful, boards: BOARDS.length, errorCount: errors.length }));
+  if (successful === 0) throw new Error("All employer job feeds failed");
+  return { total, successful, errors };
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-    if (url.pathname === "/health") {
-      const missing = missingSecrets(env);
-      return Response.json(
-        { ok: missing.length === 0, configured: missing.length === 0, missing },
-        { status: missing.length ? 503 : 200 },
-      );
-    }
-    const id = env.KandidWorker.idFromName("shared-worker");
-    return ctx.exports.KandidWorker.get(id).fetch(request);
+  async fetch(_request: Request, env: Env): Promise<Response> {
+    const configured = Boolean(env.DATABASE_URL && !env.DATABASE_URL.includes("placeholder"));
+    return Response.json({ ok: configured, configured, schedule: "daily at 03:17 UTC", boards: BOARDS.length }, { status: configured ? 200 : 503 });
   },
-
-  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (missingSecrets(env).length) return;
-    const id = env.KandidWorker.idFromName("shared-worker");
-    ctx.waitUntil(
-      ctx.exports.KandidWorker.get(id)
-        .fetch(new Request("https://worker.internal/health"))
-        .then((response) => response.body?.cancel()),
-    );
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    if (!env.DATABASE_URL || env.DATABASE_URL.includes("placeholder")) {
+      console.error("Daily job sync skipped: DATABASE_URL secret is not configured.");
+      return;
+    }
+    await syncAll(env.DATABASE_URL);
   },
 } satisfies ExportedHandler<Env>;
