@@ -6,7 +6,7 @@ import { bearer } from "better-auth/plugins";
 
 /**
  * Better Auth instance, or null until DATABASE_URL + BETTER_AUTH_SECRET exist.
- * Email/password for MVP; Expo plugin + bearer so the RN app can carry the session.
+ * Email/password and native Apple ID-token sign-in; Expo plugin + bearer carry the RN session.
  */
 export function createAuth() {
   const db = getDb();
@@ -16,7 +16,13 @@ export function createAuth() {
     secret: process.env.BETTER_AUTH_SECRET,
     baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:4000",
     emailAndPassword: { enabled: true },
-    trustedOrigins: ["kandid://", "exp://"],
+    socialProviders: {
+      apple: {
+        clientId: process.env.APPLE_APP_BUNDLE_IDENTIFIER ?? "ai.bytestock.kandid",
+        appBundleIdentifier: process.env.APPLE_APP_BUNDLE_IDENTIFIER ?? "ai.bytestock.kandid",
+      },
+    },
+    trustedOrigins: ["kandid://", "exp://", "https://appleid.apple.com"],
     plugins: [expo(), bearer()],
   });
 }

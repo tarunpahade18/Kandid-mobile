@@ -17,19 +17,33 @@ type Env = Partial<Record<(typeof CONTAINER_ENV)[number], string>> & {
 };
 
 export class WorkerContainer extends DurableObject<Env> {
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    const container = ctx.container;
-    if (env.CONTAINER_ENABLED === "true" && container?.running) {
-      void ctx.blockConcurrencyWhile(() =>
-        container.setInactivityTimeout(INACTIVITY_MS),
-      );
-    }
+  private serial: Promise<void> = Promise.resolve();
+  ensureRunning(): Promise<void> {
+    const next = this.serial.then(() => this.reconcile());
+    this.serial = next.catch(() => {});
+    return next;
   }
-  async ensureRunning(): Promise<void> {
-    if (this.env.CONTAINER_ENABLED !== "true") return;
+  alarm(): Promise<void> {
+    return this.ensureRunning();
+  }
+  private async reconcile(): Promise<void> {
     const container = this.ctx.container;
     if (!container) throw new Error("No container is configured");
+    const now = Date.now();
+    const day = Math.floor(now / 86400000) * 86400000;
+    const start = day + 12600000,
+      end = day + 16200000; // 09:00–10:00 Asia/Kolkata
+    if (this.env.CONTAINER_ENABLED !== "true" || now < start || now >= end) {
+      if (container.running)
+        await container.destroy("Outside scheduled window");
+      return;
+    }
+    // Alarms and cron can be delayed, so the cutoff is best-effort.
+    await this.ctx.storage.setAlarm(end);
+    if (Date.now() < start || Date.now() >= end) {
+      if (container.running) await container.destroy("Window ended");
+      return;
+    }
     if (!container.running) {
       const vars: Record<string, string> = {};
       for (const key of CONTAINER_ENV) {
@@ -46,13 +60,14 @@ export class WorkerContainer extends DurableObject<Env> {
           .catch((error: unknown) => console.error("Container error:", error)),
       );
     }
-    await container.setInactivityTimeout(INACTIVITY_MS);
+    await container.setInactivityTimeout(
+      Math.min(INACTIVITY_MS, Math.max(1, end - Date.now())),
+    );
   }
 }
 
 export default {
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
-    if (env.CONTAINER_ENABLED !== "true") return;
     await env.WORKER_CONTAINER.getByName("kandid-worker").ensureRunning();
   },
   fetch(): Response {

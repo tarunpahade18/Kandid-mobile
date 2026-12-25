@@ -10,7 +10,7 @@ import {
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import React, { useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { apiJson } from "./auth-client";
 import { c, f, theme } from "./theme";
 
@@ -99,10 +99,14 @@ export function ProfileScreen({
   demoMode,
   name,
   onSignOut,
+  onProfileDeleted,
+  showAccountActions = true,
 }: {
   demoMode: boolean;
   name: string;
   onSignOut: () => void;
+  onProfileDeleted: () => void;
+  showAccountActions?: boolean;
 }) {
   const [profile, setProfile] = useState<RichProfile>(demoMode ? demoProfile : emptyProfile);
   const [notice, setNotice] = useState("");
@@ -338,26 +342,13 @@ export function ProfileScreen({
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
       {/* Header card */}
-      <View style={styles.headerCard}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{initials}</Text>
-        </View>
-        <Text style={styles.profileEyebrow}>04 / Profile</Text>
-        <Text style={styles.name}>{name}</Text>
-        <TextInput
-          style={styles.headlineInput}
-          placeholder="Headline (e.g. React Native dev · building Bytestock AI)" placeholderTextColor={c.mutedForeground}
-          value={profile.headline}
-          onChangeText={(headline) => patch({ headline })}
-        />
-        <TextInput
-          style={styles.smallInput}
-          placeholder="Location (e.g. Pune, India · Remote)" placeholderTextColor={c.mutedForeground}
-          value={profile.location}
-          onChangeText={(location) => patch({ location })}
-        />
-        <Text style={styles.sub}>This page is what the shared VM uses to tailor every application.</Text>
-      </View>
+      <TextInput
+        style={styles.input}
+        placeholder="Location"
+        placeholderTextColor={c.mutedForeground}
+        value={profile.location}
+        onChangeText={(location) => patch({ location })}
+      />
 
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
 
@@ -632,9 +623,21 @@ export function ProfileScreen({
       <Pressable style={styles.primaryButton} onPress={() => void save()} disabled={busy}>
         <Text style={styles.primaryButtonText}>{busy ? "Saving…" : "Save profile"}</Text>
       </Pressable>
-      <Pressable onPress={onSignOut}>
+      {showAccountActions && <Pressable onPress={() => Alert.alert("Delete profile?", "This removes your saved resume and profile details. Your account stays active.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete profile", style: "destructive", onPress: () => {
+          setBusy(true);
+          apiJson("/profile", { method: "DELETE" })
+            .then(onProfileDeleted)
+            .catch((e) => setNotice(e instanceof Error ? e.message : "Couldn't delete profile."))
+            .finally(() => setBusy(false));
+        } },
+      ])} disabled={busy}>
+        <Text style={[styles.link, { color: c.destructive }]}>Delete profile</Text>
+      </Pressable>}
+      {showAccountActions && <Pressable onPress={onSignOut}>
         <Text style={styles.link}>Sign out</Text>
-      </Pressable>
+      </Pressable>}
     </ScrollView>
   );
 
@@ -764,7 +767,7 @@ const styles = StyleSheet.create({
   avatar: { width: 60, height: 60, borderRadius: 30, backgroundColor: c.accent, alignItems: "center", justifyContent: "center" },
   avatarText: { color: c.accentForeground, fontFamily: f.displaySemiBold, fontSize: 24 },
   profileEyebrow: { color: c.inkMuted, fontFamily: f.sansMedium, fontSize: 11, letterSpacing: 1.6, textTransform: "uppercase" },
-  name: { fontFamily: f.displaySemiBold, fontSize: 26, letterSpacing: -0.7, color: c.inkForeground },
+  name: { minHeight: 40, fontFamily: f.sansMedium, fontSize: 15, color: c.inkForeground, backgroundColor: c.inkInput, borderRadius: theme.radius.input, borderCurve: "continuous", paddingHorizontal: 14, paddingVertical: 8 },
   headlineInput: { minHeight: 48, backgroundColor: c.inkInput, color: c.inkForeground, borderRadius: theme.radius.input, borderCurve: "continuous", paddingHorizontal: 14, paddingVertical: 12, fontFamily: f.sans, fontSize: 15 },
   smallInput: { minHeight: 44, backgroundColor: c.inkInput, color: c.inkForeground, borderRadius: theme.radius.input, borderCurve: "continuous", paddingHorizontal: 14, paddingVertical: 10, fontFamily: f.sans, fontSize: 14 },
   card: { backgroundColor: c.card, borderRadius: theme.radius.card, borderCurve: "continuous", padding: 18, gap: 14, borderWidth: 1, borderColor: c.border },
