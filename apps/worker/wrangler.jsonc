@@ -1,0 +1,31 @@
+{
+    "name": "kandid-mobile",
+    "main": "src/container-worker.ts",
+	"upload_source_maps": true,
+    "keep_vars": true,
+	// Set this to today's date
+    "compatibility_date": "2026-12-25",
+    "triggers": { "crons": ["* * * * *"] },
+	"containers": [
+		{
+			"class_name": "WorkerContainer",
+			"image": "./Dockerfile",
+            "image_build_context": "../..",
+            "max_instances": 1
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "WORKER_CONTAINER",
+				"class_name": "WorkerContainer"
+			}
+		]
+	},
+	"exports": {
+		"WorkerContainer": {
+			"type": "durable-object",
+			"storage": "sqlite"
+		}
+	}
+}

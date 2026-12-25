@@ -37,6 +37,7 @@ async function main() {
         id, company, role, location, remote,
         salaryMinLpa: min, salaryMaxLpa: max,
         skills: [...skills], pitch, perks: [...perks], applyUrl, source,
+        active: false, // static seed roles are demo placeholders, never live openings
       })
       .onConflictDoNothing({ target: jobs.id });
   }
