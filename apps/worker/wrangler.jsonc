@@ -2,8 +2,10 @@
     "name": "kandid-mobile",
     "main": "src/container-worker.ts",
 	"upload_source_maps": true,
+    "keep_vars": true,
 	// Set this to today's date
     "compatibility_date": "2026-12-25",
+    "triggers": { "crons": ["* * * * *"] },
 	"containers": [
 		{
 			"class_name": "WorkerContainer",
