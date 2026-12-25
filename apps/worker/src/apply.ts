@@ -4,17 +4,14 @@
  * job boards (LinkedIn/Indeed automation gets accounts banned).
  *
  * APPLY_MODE=simulate (default): never touches a real site; logs the steps
- * a real run would take and reports success. This is what ships in the MVP.
+ * a real run would take. Nothing is marked submitted in this mode.
  *
- * To go live on the shared VM:
- *   1. npm i -D playwright && npx playwright install chromium (on the VPS)
- *   2. Implement submit() per adapter: open applyUrl, fill name/email/
- *      links, upload resume file, paste tailored cover note, submit,
- *      screenshot the confirmation into logLines/storage.
- *   3. Set APPLY_MODE=live. Add per-site rate limits + a human-review
- *      flag for the first N applications per user. Respect each site's ToS
- *      and the user's explicit consent to apply on their behalf.
+ * APPLY_MODE=live-cloud: real submission through Browser Use Cloud
+ * (BROWSER_USE_API_KEY required). Marked submitted only when the run reports
+ * an on-page SUBMISSION_CONFIRMED marker.
  */
+import { applyWithBrowserUse } from "./browser-use";
+
 export interface ApplyInput {
   applyUrl: string;
   source: string;
@@ -23,16 +20,30 @@ export interface ApplyInput {
   userName: string;
   userEmail: string;
   coverNote: string;
+  resumeText: string;
   resumeUrl: string;
   linkedinUrl: string;
   githubUrl: string;
   portfolioUrl: string;
+  headline: string;
+  summary: string;
+  location: string;
+  skills: string[];
+  projects: { id?: string; title: string; description?: string; tech?: string[]; link?: string; date?: string }[];
+  experience: { id?: string; role: string; company?: string; location?: string; startDate?: string; endDate?: string; bullets?: string[] }[];
+  education: { id?: string; school?: string; degree?: string; field?: string; startDate?: string; endDate?: string; description?: string }[];
+  certifications: { id?: string; name?: string; issuer?: string; date?: string; link?: string }[];
 }
 
 export interface ApplyResult {
   ok: boolean;
   logs: string[];
   error?: string;
+  otpRequired?: boolean;
+  otpSender?: string;
+  runId?: string;
+  confirmation?: string;
+  rawResult?: string;
 }
 
 interface AtsAdapter {
@@ -46,7 +57,9 @@ function simulated(name: string): AtsAdapter["submit"] {
     const logs = [
       `[${name}] Opening ${input.applyUrl}`,
       `[${name}] Filling name/email/links for ${input.userName}`,
-      input.resumeUrl ? `[${name}] Attaching resume: ${input.resumeUrl}` : `[${name}] No resume URL on profile — attaching profile summary`,
+      input.resumeText || input.resumeUrl
+        ? `[${name}] Attaching resume (${input.resumeText ? `${input.resumeText.length} chars of resume text` : input.resumeUrl})`
+        : `[${name}] No resume on profile — attaching profile summary`,
       `[${name}] Pasting tailored cover note (${input.coverNote.length} chars)`,
       `[${name}] (simulate mode — not actually submitted)`,
     ];
@@ -65,15 +78,13 @@ export const adapters: AtsAdapter[] = [
 export async function applyToJob(input: ApplyInput): Promise<ApplyResult> {
   const mode = process.env.APPLY_MODE ?? "simulate";
   const adapter = adapters.find((a) => a.matches(input.source, input.applyUrl)) ?? adapters[adapters.length - 1];
-  if (mode !== "simulate") {
-    // Guardrail: live submission is intentionally not implemented in the MVP.
-    return {
-      ok: false,
-      logs: [`APPLY_MODE=${mode} requested, but live ${adapter.name} submission is a TODO (see src/apply.ts).`],
-      error: "Live apply not implemented yet — keep APPLY_MODE=simulate.",
-    };
-  }
-  return adapter.submit(input);
+  if (mode === "simulate") return adapter.submit(input);
+  if (mode === "live-cloud") return applyWithBrowserUse(input);
+  return {
+    ok: false,
+    logs: [`APPLY_MODE=${mode} is not supported in apps/worker. Use simulate or live-cloud (see src/apply.ts).`],
+    error: `Unsupported APPLY_MODE=${mode}. Use simulate or live-cloud.`,
+  };
 }
 
 export function sleep(ms: number): Promise<void> {

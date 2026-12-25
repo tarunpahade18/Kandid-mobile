@@ -107,7 +107,7 @@ async function processOne(db: Db): Promise<boolean> {
     ]);
     await sleep(800);
 
-    // 2) Apply (simulate by default; see apply.ts)
+    // 2) Apply (simulate by default; live-cloud submits via Browser Use)
     const result = await applyToJob({
       applyUrl: job.applyUrl,
       source: job.source,
@@ -116,14 +116,26 @@ async function processOne(db: Db): Promise<boolean> {
       userName: applicant.name,
       userEmail: applicant.email,
       coverNote: tailored.coverNote,
+      resumeText: profile?.resumeText ?? "",
       resumeUrl: profile?.resumeUrl ?? "",
       linkedinUrl: profile?.linkedinUrl ?? "",
       githubUrl: profile?.githubUrl ?? "",
       portfolioUrl: profile?.portfolioUrl ?? "",
+      headline: profile?.headline ?? "",
+      summary: profile?.summary ?? "",
+      location: profile?.location ?? "",
+      skills: profile?.skills ?? [],
+      projects: profile?.projects ?? [],
+      experience: profile?.experience ?? [],
+      education: profile?.education ?? [],
+      certifications: profile?.certifications ?? [],
     });
     await appendLogs(db, claimed.id, result.logs);
 
     if (!result.ok) throw new Error(result.error ?? "Apply failed");
+    if ((process.env.APPLY_MODE ?? "simulate") === "simulate") {
+      throw new Error("Simulation only; no application was submitted.");
+    }
 
     await db
       .update(applications)
